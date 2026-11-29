@@ -27,8 +27,10 @@ THEME=$(echo "${1:-}" | tr '[:upper:]' '[:lower:]' | tr ' ' '-')
 find_plugin() {
   local cand
   for cand in "${OMARCHY_THUNDERBIRD_DIR:-}" \
+              "${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/plugins/maximilian-maag.thunderbird" \
+              "${XDG_DATA_HOME:-$HOME/.local/share}/omarchy/plugins/maximilian-maag.thunderbird" \
+              "$HOME/.local/share/omarchy/plugins/maximilian-maag.thunderbird" \
               "${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/plugins/Maximilian-Maag.thunderbird" \
-              "${XDG_DATA_HOME:-$HOME/.local/share}/omarchy/plugins/Maximilian-Maag.thunderbird" \
               "$HOME/.local/share/omarchy/plugins/Maximilian-Maag.thunderbird" \
               "$HOME/Work/omarchy-thunderbird"; do
     [[ -n $cand && -x $cand/bin/omarchy-tb-render-css ]] && { printf '%s\n' "$cand"; return 0; }

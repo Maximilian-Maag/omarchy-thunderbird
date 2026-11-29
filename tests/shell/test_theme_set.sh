@@ -130,7 +130,7 @@ fi
 # is the hooks dir. The hook must still find its plugin.
 e="$work/e"
 home="$work/e-home"
-plug="$e/omarchy/plugins/Maximilian-Maag.thunderbird"
+plug="$e/omarchy/plugins/maximilian-maag.thunderbird"
 mkdir -p "$plug" "$home" "$e/omarchy/hooks/theme-set.d"
 cp -a "$REPO/bin" "$REPO/themes" "$plug/"
 cp "$HOOK" "$e/omarchy/hooks/theme-set.d/thunderbird-theme-set"

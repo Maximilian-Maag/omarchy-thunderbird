@@ -12,7 +12,7 @@ import qs.Ui
 // opens Thunderbird.
 BarWidget {
   id: root
-  moduleName: "Maximilian-Maag.thunderbird"
+  moduleName: "maximilian-maag.thunderbird"
 
   property int unread: 0
   property string nextEvent: ""
@@ -42,7 +42,7 @@ BarWidget {
   implicitHeight: button.implicitHeight
 
   IpcHandler {
-    target: "Maximilian-Maag.thunderbird"
+    target: "maximilian-maag.thunderbird"
 
     function refresh(): void {
       root.broadcast("refresh")
@@ -82,7 +82,7 @@ BarWidget {
   }
 
   // Re-read the backends. Mail changes normally arrive as a push from
-  // omarchy-thunderbird-watch (qs ipc call Maximilian-Maag.thunderbird refresh); the
+  // omarchy-thunderbird-watch (qs ipc call maximilian-maag.thunderbird refresh); the
   // timer is only a safety net in case the watcher is not running.
   Timer {
     interval: 300000

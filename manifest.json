@@ -1,13 +1,12 @@
 {
   "schemaVersion": 1,
-  "id": "Maximilian-Maag.thunderbird",
+  "id": "maximilian-maag.thunderbird",
   "name": "Thunderbird",
-  "version": "1.9.15",
+  "version": "1.10.0",
   "author": "Maximilian-Maag",
   "license": "MIT",
   "description": "Thunderbird as the default Omarchy mail client \u2014 all 22 stock themes (chrome and message body), privacy defaults, an unread-count bar widget and system-wide mailto registration.",
   "kinds": [
-    "mail-client",
     "bar-widget"
   ],
   "activation": "auto",
@@ -18,7 +17,8 @@
     "displayName": "Unread Mail",
     "description": "Unread Thunderbird messages; click to open Thunderbird",
     "category": "Mail",
-    "allowMultiple": false
+    "allowMultiple": false,
+    "defaultSection": "right"
   },
   "omarchy_meta": {
     "installScript": "install.sh",
@@ -37,7 +37,7 @@
       "Auto-sort tags and files arriving mail; unmatched destinations tag only",
       "Widget updates are pushed on mail changes instead of polled",
       "Chat accounts declarable in config/chat.json (credential-free IRC)",
-      "Unread-count bar widget (Maximilian-Maag.thunderbird)",
+      "Unread-count bar widget (maximilian-maag.thunderbird)",
       "Privacy and notification defaults; external GnuPG allowed for OpenPGP",
       "Sets Thunderbird as default mail client at user, system XDG, and Omarchy levels",
       "Starts at login and opens on workspace 4 (silent \u2014 does not steal focus)"
