@@ -64,6 +64,18 @@ print("  ok   manifest exposes shell/BarWidget.qml as a bar widget")
 PY
 (( $? == 0 )) || fails=$((fails + 1))
 
+# ── 4. exactly one manifest.json in the tree ────────────────────────────────
+# The marketplace reads any `manifest.json` under the repository as a plugin
+# manifest and refuses a submission with more than one, so the guard extension's
+# manifest is a template that the xpi builder renames on the way in. A second
+# manifest.json reappearing here is a listing that silently stops validating.
+manifests="$(find "$REPO" -name manifest.json -not -path '*/.git/*' | wc -l)"
+if (( manifests == 1 )); then
+  ok "the tree holds exactly one manifest.json (the plugin's)"
+else
+  bad "the tree holds $manifests manifest.json files; the marketplace accepts one"
+fi
+
 printf '\n'
 if (( fails == 0 )); then
   echo "test_qml_manifest.sh: all assertions passed"

@@ -40,7 +40,7 @@ xpi = load_module("tb_xpi", XPI_PATH)
 class ManifestCase(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.manifest = json.loads((EXT / "manifest.json").read_text())
+        cls.manifest = json.loads((EXT / xpi.MANIFEST_TEMPLATE).read_text())
 
     def test_required_keys_present(self):
         for key in ("manifest_version", "name", "version", "background"):
@@ -133,6 +133,16 @@ class BuildCase(unittest.TestCase):
         for name in ("guard-banner-model.js", "guard-banner.js", "guard-banner.css"):
             self.assertIn(name, names)
 
+    def test_the_manifest_is_renamed_to_manifest_json_inside_the_archive(self):
+        # Thunderbird looks for `manifest.json` at the archive root, and the repository
+        # must not contain a second file by that name: the marketplace reads any
+        # `manifest.json` in the tree as a plugin manifest and refuses a repo with two.
+        xpi.build_xpi(EXT, self.out)
+        with zipfile.ZipFile(self.out) as archive:
+            names = archive.namelist()
+        self.assertIn(xpi.MANIFEST_IN_ARCHIVE, names)
+        self.assertNotIn(xpi.MANIFEST_TEMPLATE, names)
+
     def test_manifest_in_the_xpi_parses_and_has_the_id(self):
         xpi.build_xpi(EXT, self.out)
         with zipfile.ZipFile(self.out) as archive:
@@ -157,7 +167,7 @@ class BuildCase(unittest.TestCase):
     def test_files_to_pack_excludes_directories(self):
         (EXT / "subdir").exists()
         names = [p.name for p in xpi.files_to_pack(EXT)]
-        self.assertIn("manifest.json", names)
+        self.assertIn(xpi.MANIFEST_TEMPLATE, names)
         self.assertTrue(all(p.is_file() for p in xpi.files_to_pack(EXT)))
 
     def test_build_creates_missing_parent_directories(self):
@@ -176,7 +186,7 @@ class BuildCase(unittest.TestCase):
     def test_missing_manifest_key_is_rejected(self):
         broken = pathlib.Path(self._tmp.name) / "ext"
         broken.mkdir()
-        (broken / "manifest.json").write_text('{"name": "x"}')
+        (broken / xpi.MANIFEST_TEMPLATE).write_text('{"name": "x"}')
         with self.assertRaises(ValueError):
             xpi.build_xpi(broken, self.out)
 
