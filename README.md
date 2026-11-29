@@ -160,7 +160,7 @@ omarchy-thunderbird/
 │   ├── rules.json          — declarative auto-sort rules
 │   └── chat.json           — declarative chat accounts (credential-free)
 ├── extension/
-│   ├── manifest.json       — guard WebExtension manifest
+│   ├── manifest.template.json — guard WebExtension manifest (packed as manifest.json)
 │   ├── guard-engine.js     — pure scam/phishing scoring engine
 │   ├── guard-rules.js      — shortener/TLD/brand lists and thresholds
 │   ├── guard-banner-model.js — pure warning-banner wording
@@ -188,7 +188,7 @@ omarchy-thunderbird/
 ├── shell/
 │   └── BarWidget.qml       — unread-mail bar widget
 ├── install.sh              — one-shot installer
-└── manifest.json           — Omarchy plugin manifest (mail-client + bar-widget)
+└── manifest.json           — Omarchy plugin manifest (bar-widget)
 ```
 
 ## Declarative config

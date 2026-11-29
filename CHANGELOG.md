@@ -2,6 +2,20 @@
 
 All notable changes to omarchy-thunderbird are documented here.
 
+## [1.10.1] — 2026-11-29
+
+### Fixed
+- **The guard extension's manifest made the repository unlistable.** Thunderbird looks
+  for `manifest.json` at the archive root, and the marketplace reads any `manifest.json`
+  under the repository as a *plugin* manifest, so a repo holding both was rejected with
+  "new submissions require one plugin with `manifest.json` in the repository root". The
+  WebExtension manifest is now `extension/manifest.template.json`, and the xpi builder
+  renames it to `manifest.json` on the way into the archive (the packaged xpi is
+  unchanged, byte-for-byte, apart from that name being one file either way).
+  `tests/shell/test_qml_manifest.sh` now fails if a second `manifest.json` reappears
+  anywhere in the tree, and the unit suite pins that the archive carries `manifest.json`
+  and not the template.
+
 ## [1.10.0] — 2026-11-29
 
 ### Changed
