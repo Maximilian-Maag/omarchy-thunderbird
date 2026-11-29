@@ -84,7 +84,7 @@ class IsInterestingCase(unittest.TestCase):
 class CommandCase(unittest.TestCase):
     def test_the_ipc_call_matches_the_widget_handler(self):
         self.assertEqual(watch.refresh_command(),
-                         ["qs", "ipc", "call", "Maximilian-Maag.thunderbird", "refresh"])
+                         ["qs", "ipc", "call", "maximilian-maag.thunderbird", "refresh"])
 
     def test_the_target_can_be_overridden(self):
         self.assertEqual(watch.refresh_command("other.widget")[-2], "other.widget")
@@ -184,7 +184,7 @@ class CliCase(unittest.TestCase):
     def test_once_reports_the_targets_and_command(self):
         data = json.loads(self.run_cli("--once").stdout)
         self.assertEqual(data["command"], ["qs", "ipc", "call",
-                                           "Maximilian-Maag.thunderbird", "refresh"])
+                                           "maximilian-maag.thunderbird", "refresh"])
         self.assertTrue(data["watch"][0].endswith("Mail"))
 
     def test_an_empty_profile_exits_one(self):

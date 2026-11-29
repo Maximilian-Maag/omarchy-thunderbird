@@ -8,7 +8,7 @@
 |---------|---------|
 | **Omarchy themes** | Full chrome + message-body coverage for all 22 stock themes, plus any other theme (custom, or added later) derived from its own `colors.toml`. Applied by rendering the active theme into `userChrome.css`, so it works with **no userChromeJS loader** |
 | **Instant reload** | `omarchy-thunderbird-reload` applies the current theme and restarts Thunderbird so the change is visible now (Thunderbird reads the stylesheet at startup) |
-| **Unread bar widget** | Unread count in the Omarchy bar (`Maximilian-Maag.thunderbird`); click to open Thunderbird |
+| **Unread bar widget** | Unread count in the Omarchy bar (`maximilian-maag.thunderbird`); click to open Thunderbird |
 | **Guard extension** | Scores every message for scam/phishing risk; tags suspect mail `suspicious`, warns, and shows an in-message banner |
 | **Auto-sort** | Rules tag and file arriving mail; an unmatched destination tags only, never guesses |
 | **Comms widget** | Unread mail + next calendar event in the bar; pushed on change, not polled |
@@ -21,21 +21,38 @@
 | **Policies** | `policies.json` installed to `/usr/lib/thunderbird/distribution/` for system-wide managed prefs |
 | **Autostart + workspace** | Starts at login and opens on workspace 4 (silent — does not steal focus) |
 
+## Plugin
+
+| Field | Value |
+|-------|-------|
+| Plugin id | `maximilian-maag.thunderbird` |
+| Kind | `bar-widget` — entry point `shell/BarWidget.qml` (the unread count) |
+| Licence | MIT |
+| Requires | Omarchy with `omarchy-shell`; `thunderbird` (installed by `install.sh`) |
+| Elevates | `install.sh` needs sudo for the `/usr/local/bin` links, `policies.json` and the system-wide mail registrations |
+
+The id used to be `Maximilian-Maag.thunderbird`; the marketplace requires lowercase
+community ids, so it changed before the listing existed. Re-running `install.sh` moves
+an old install — the copy under the old id is removed and the id in
+`~/.config/omarchy/shell.json` is renamed — so the widget keeps its place in the bar.
+`omarchy plugin remove maximilian-maag.thunderbird` is the removal path for the plugin
+itself; `install.sh --uninstall` reverses the configuration it wrote.
+
 ## Installation
 
 ### Via `omarchy plugin add` (recommended)
 
 ```bash
 omarchy plugin add https://github.com/Maximilian-Maag/omarchy-thunderbird --yes
-bash ~/.config/omarchy/plugins/Maximilian-Maag.thunderbird/install.sh
+bash ~/.config/omarchy/plugins/maximilian-maag.thunderbird/install.sh
 ```
 
 ### Manual
 
 ```bash
 git clone https://github.com/Maximilian-Maag/omarchy-thunderbird \
-    ~/.config/omarchy/plugins/Maximilian-Maag.thunderbird
-bash ~/.config/omarchy/plugins/Maximilian-Maag.thunderbird/install.sh
+    ~/.config/omarchy/plugins/maximilian-maag.thunderbird
+bash ~/.config/omarchy/plugins/maximilian-maag.thunderbird/install.sh
 ```
 
 The install script:
@@ -57,7 +74,7 @@ block, the autostart entries, the mail MIME registrations (user, `/etc/xdg` and
 still the file this plugin ships). A file or mime default that is not ours is left alone.
 
 ```bash
-bash ~/.config/omarchy/plugins/Maximilian-Maag.thunderbird/install.sh --uninstall
+bash ~/.config/omarchy/plugins/maximilian-maag.thunderbird/install.sh --uninstall
 ```
 
 ## Themes
@@ -114,7 +131,7 @@ not driven by these variables, so they keep Thunderbird's own colours.
 ## Unread bar widget
 
 ```bash
-omarchy plugin enable Maximilian-Maag.thunderbird
+omarchy plugin enable maximilian-maag.thunderbird
 ```
 
 The widget polls `omarchy-thunderbird-unread`, which counts unread messages from the
@@ -231,7 +248,7 @@ configured.
 poll fallback) and calls the widget's IPC handler when mail changes:
 
 ```bash
-qs ipc call Maximilian-Maag.thunderbird refresh
+qs ipc call maximilian-maag.thunderbird refresh
 ```
 
 install.sh puts it on `PATH` and adds it to Hyprland's autostart, so the bar updates on
@@ -299,7 +316,7 @@ Every test kind runs locally and in CI (`bash tools/run_tests.sh`):
 
 ## License
 
-MIT
+MIT — see [LICENSE](LICENSE).
 
 <!-- policy-as-code -->
 

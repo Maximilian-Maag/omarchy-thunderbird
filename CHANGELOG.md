@@ -2,6 +2,22 @@
 
 All notable changes to omarchy-thunderbird are documented here.
 
+## [1.10.0] — 2026-11-29
+
+### Changed
+- **The plugin id is lowercase: `maximilian-maag.thunderbird`.** The marketplace requires
+  lowercase community ids, and an id is permanent once listed, so it moves before the
+  listing exists. `install.sh` upgrades in place: it removes the plugin copy whose
+  manifest claims the old id and renames the id in `~/.config/omarchy/shell.json`, so the
+  unread widget keeps its bar placement. Everything that names the id at runtime
+  (`moduleName`, the `qs ipc call … refresh` target, the docs) moved with it.
+- **`kinds` is `["bar-widget"]`.** `mail-client` is not a shell plugin kind — the shell
+  only loads `bar`, `bar-widget`, `menu`, `overlay`, `panel` and `service` — so declaring
+  it made the manifest invalid for `omarchy plugin validate` while adding nothing. What
+  the plugin does to Thunderbird is described in `description` and the README.
+- `barWidget.defaultSection: right`, so enabling the widget without an explicit placement
+  puts the unread count where the README shows it.
+
 ## [1.9.15] — 2026-11-02
 
 ### Fixed

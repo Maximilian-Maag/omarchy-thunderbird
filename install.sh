@@ -15,7 +15,12 @@
 set -euo pipefail
 
 PLUGIN_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PLUGIN_ID="maximilian-maag.thunderbird"
+# The id this plugin shipped under before it was listed in the marketplace, where
+# community ids must be lowercase. Kept so an upgrade moves the existing install.
+OLD_PLUGIN_ID="Maximilian-Maag.thunderbird"
 CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+SHELL_STATE="$CONFIG_HOME/omarchy/shell.json"
 TB_CONFIG="$CONFIG_HOME/thunderbird"
 
 # ── what the plugin writes, in one place so install and uninstall cannot drift ──
@@ -193,7 +198,43 @@ if [[ ${1:-} == --uninstall ]]; then
   exit 0
 fi
 
+# ── 0. Move an install that predates the rename ───────────────────────────────
+# The id is in the user's saved state (the bar layout and plugins[] name it) and
+# the installed copy sits under it, so an upgrade has to move both: otherwise the
+# unread widget drops out of a working bar and a dead copy stays behind.
+migrate_from_old_id() {
+  local old_dir="$CONFIG_HOME/omarchy/plugins/$OLD_PLUGIN_ID"
+  if [[ -f $old_dir/manifest.json ]] &&
+     [[ "$(jq -r '.id // ""' "$old_dir/manifest.json" 2>/dev/null)" == "$OLD_PLUGIN_ID" ]]; then
+    rm -rf "$old_dir"
+    say "removed the pre-rename copy at $old_dir"
+  elif [[ -e $old_dir ]]; then
+    warn "$old_dir is not this plugin — left alone."
+  fi
+
+  [[ -f $SHELL_STATE ]] || return 0
+  grep -qF "\"$OLD_PLUGIN_ID\"" "$SHELL_STATE" || return 0
+  if ! command -v jq >/dev/null 2>&1; then
+    warn "$SHELL_STATE still names $OLD_PLUGIN_ID — set it to $PLUGIN_ID by hand."
+    return 0
+  fi
+
+  local rewritten; rewritten="$(mktemp)"
+  # Only an object whose id is exactly the old one is rewritten: everything else
+  # in that file belongs to the user or to another plugin.
+  if jq --arg old "$OLD_PLUGIN_ID" --arg new "$PLUGIN_ID" \
+       'walk(if type == "object" and .id? == $old then .id = $new else . end)' \
+       "$SHELL_STATE" > "$rewritten" 2>/dev/null; then
+    cat "$rewritten" > "$SHELL_STATE"   # keep the file's inode and mode
+    say "renamed $OLD_PLUGIN_ID to $PLUGIN_ID in $SHELL_STATE"
+  else
+    warn "could not rewrite $SHELL_STATE — set $OLD_PLUGIN_ID to $PLUGIN_ID by hand."
+  fi
+  rm -f "$rewritten"
+}
+
 echo "omarchy-thunderbird: installing from $PLUGIN_DIR"
+migrate_from_old_id
 
 # ── 1. Install Thunderbird ────────────────────────────────────────────────────
 omarchy pkg add thunderbird
