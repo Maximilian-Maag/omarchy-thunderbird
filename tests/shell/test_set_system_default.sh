@@ -5,14 +5,16 @@
 # a pathname from this checkout: the checkout is user-writable, so a same-user
 # process could replace such a file while the sudo/pkexec authorization is pending
 # and have root run its code. The assertions here are therefore (a) the writes
-# themselves, run against a throwaway tree with sudo stubbed to run in place, and
-# (b) that no privileged invocation executes an interpreter or a checkout path.
+# themselves, run against a throwaway tree with sudo stubbed to run in place, (b)
+# that no privileged invocation executes an interpreter or a checkout path, and (c)
+# that a failed write leaves the live file alone instead of truncating it.
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
 INSTALL="$REPO/install.sh"
-TMP="$(mktemp -d)"
+TMP="$(mktemp -d)" || { echo "cannot create a temporary directory" >&2; exit 1; }
+[[ -d $TMP ]] || { echo "temporary directory is not usable: $TMP" >&2; exit 1; }
 trap 'rm -rf "$TMP"' EXIT
 
 pass=0; fail=0
@@ -64,7 +66,7 @@ as_root_calls() {
 unexpected=0
 while IFS=$'\t' read -r line cmd; do
   case $cmd in
-    install|tee|cp|ln|mkdir|rm|chmod|chown|update-desktop-database) ;;
+    install|tee|cp|ln|mv|mkdir|rm|chmod|chown|update-desktop-database) ;;
     *) bad "install.sh:$line runs a privileged command that is not a fixed system utility: [$cmd]"; unexpected=1 ;;
   esac
 done < <(as_root_calls)
@@ -73,13 +75,15 @@ done < <(as_root_calls)
 # ── the throwaway world ───────────────────────────────────────────────────────
 printf 'system-wide registrations\n'
 export HOME="$TMP/home"
-mkdir -p "$HOME"
+mkdir -p "$HOME" || exit 1
 ETC_MIMEAPPS="$TMP/etc-xdg/mimeapps.list"
 SYS_MIMEAPPS="$TMP/usr-share-applications/mimeapps.list"
 XEMAIL_LINK="$TMP/usr-bin/x-email-client"
 TB_BIN_FILE="$TMP/thunderbird-bin"
-mkdir -p "$(dirname "$ETC_MIMEAPPS")" "$(dirname "$SYS_MIMEAPPS")" "$(dirname "$XEMAIL_LINK")"
-printf '#!/bin/bash\nexit 0\n' >"$TB_BIN_FILE"; chmod +x "$TB_BIN_FILE"
+mkdir -p "$(dirname "$ETC_MIMEAPPS")" "$(dirname "$SYS_MIMEAPPS")" "$(dirname "$XEMAIL_LINK")" || exit 1
+printf '#!/bin/bash\nexit 0\n' >"$TB_BIN_FILE" || exit 1
+chmod +x "$TB_BIN_FILE" || exit 1
+[[ -x $TB_BIN_FILE ]] || { echo "cannot make the stub binary executable" >&2; exit 1; }
 
 export OMARCHY_TB_ETC_XDG_MIMEAPPS="$ETC_MIMEAPPS"
 export OMARCHY_TB_SYS_MIMEAPPS="$SYS_MIMEAPPS"
@@ -88,20 +92,33 @@ export OMARCHY_TB_BIN="$TB_BIN_FILE"
 
 # sudo/pkexec run in place: every overridden target is under $TMP, so "root"
 # writes land in the throwaway tree and the real /etc, /usr are never touched.
-FAKEBIN="$TMP/fakebin"; mkdir -p "$FAKEBIN"
-printf '#!/bin/bash\nexec "$@"\n' >"$FAKEBIN/sudo"
-printf '#!/bin/bash\nexec "$@"\n' >"$FAKEBIN/pkexec"
-printf '#!/bin/bash\nexit 0\n' >"$FAKEBIN/update-desktop-database"
-chmod +x "$FAKEBIN"/*
+# If the stubs cannot be built the run would reach the real sudo, so stop here.
+FAKEBIN="$TMP/fakebin"; mkdir -p "$FAKEBIN" || exit 1
+stub() {  # stub <name> <body>
+  printf '#!/bin/bash\n%s\n' "$2" >"$FAKEBIN/$1" || exit 1
+  chmod +x "$FAKEBIN/$1" || exit 1
+  [[ -x $FAKEBIN/$1 ]] || { echo "cannot make the $1 stub executable" >&2; exit 1; }
+}
+stub sudo 'exec "$@"'
+stub pkexec 'exec "$@"'
+stub update-desktop-database 'exit 0'
 export PATH="$FAKEBIN:$PATH"
 
 # A failed run is a failed test, not a silent no-op: without this the hash
 # comparisons below would still pass on files the installer never touched.
-run() {  # run <label>
+run() {  # run <label> — must exit zero
   local label="$1" out
   if ! out="$(bash "$INSTALL" --system-default 2>&1)"; then
     bad "$label exited non-zero"
     printf '%s\n' "$out" | sed 's/^/        /'
+  fi
+}
+run_fail() {  # run_fail <label> — must exit non-zero
+  local label="$1" out
+  if out="$(bash "$INSTALL" --system-default 2>&1)"; then
+    bad "$label exited zero, and reported success"
+  else
+    ok "$label exits non-zero"
   fi
 }
 
@@ -123,6 +140,7 @@ for mime in "${MAIL_MIMES[@]}"; do
   grep -qx "$mime=$TB_DESKTOP" "$ETC_MIMEAPPS" || bad "the /etc/xdg list is missing $mime"
 done
 ok "every mail mime is registered system-wide (including x-scheme-handler/mid)"
+check 'no staging file is left behind' '0' "$(ls -A "$(dirname "$ETC_MIMEAPPS")" | grep -c 'omarchy-new' || true)"
 
 # /usr/share/applications: patched, original kept exactly once.
 check 'the Omarchy list is patched' '8' "$(grep -c "=$TB_DESKTOP\$" "$SYS_MIMEAPPS")"
@@ -156,24 +174,45 @@ rm -f "$ETC_MIMEAPPS"
 run "the run that creates the /etc/xdg list"
 check 'a missing /etc/xdg list is created' '8' "$(grep -c "=$TB_DESKTOP\$" "$ETC_MIMEAPPS")"
 
-# ── the read completes before anything truncates the file ─────────────────────
-# `awk < list | tee list` looks correct and loses entries: tee truncates its
-# target, and if that lands before awk has read it, the file's own entries are
-# gone. A stub that empties the tee target first reproduces that deterministically,
-# so the fix (compute the whole list, then write) is what this asserts.
+# ── a failed write must not touch the live file ───────────────────────────────
+# `tee` into the destination truncates it before it writes a byte, so a failing or
+# interrupted write leaves the file empty or half-written and the retry reads the
+# damaged file. The write is staged and renamed instead; this asserts that a writer
+# which truncates and then fails leaves the live file exactly as it was.
 printf 'text/plain=org.gnome.TextEditor.desktop\n[Default Applications]\nimage/png=foo.desktop\n' >"$ETC_MIMEAPPS"
-cat >"$FAKEBIN/sudo" <<STUB
-#!/bin/bash
-if [[ \${1:-} == tee ]]; then : >"\${3:-/dev/null}"; fi
-exec "\$@"
-STUB
-chmod +x "$FAKEBIN/sudo"
-run "the run with a truncating tee"
+etc_before_fail="$(sha256sum "$ETC_MIMEAPPS" | cut -d' ' -f1)"
+stub sudo 'if [[ ${1:-} == tee ]]; then : >"${3:-/dev/null}"; exit 1; fi; exec "$@"'
+run_fail "the run whose writer fails"
+check 'a failed write leaves the live list byte-identical' "$etc_before_fail" \
+  "$(sha256sum "$ETC_MIMEAPPS" | cut -d' ' -f1)"
+check 'a failed write leaves no staging file behind' '0' \
+  "$(ls -A "$(dirname "$ETC_MIMEAPPS")" | grep -c 'omarchy-new' || true)"
+stub sudo 'exec "$@"'
+
+# ── no Thunderbird, no change ────────────────────────────────────────────────
+# Writing the lists for a binary that is not installed points the desktop at
+# nothing, so it has to fail before the first write.
+printf '[Default Applications]\ntext/plain=org.gnome.TextEditor.desktop\n' >"$ETC_MIMEAPPS"
+etc_before_absent="$(sha256sum "$ETC_MIMEAPPS" | cut -d' ' -f1)"
+OMARCHY_TB_BIN="$TMP/no-such-thunderbird" run_fail "the run with no Thunderbird installed"
+check 'a missing binary leaves the list byte-identical' "$etc_before_absent" \
+  "$(sha256sum "$ETC_MIMEAPPS" | cut -d' ' -f1)"
+
+# ── a failing link is not swallowed ──────────────────────────────────────────
+stub sudo 'if [[ ${1:-} == ln ]]; then exit 1; fi; exec "$@"'
+run_fail "the run whose link fails"
+stub sudo 'exec "$@"'
+
+# ── the truncating-writer case ───────────────────────────────────────────────
+# The same guarantee from the other side: a writer that empties whatever path it is
+# handed cannot lose the entries already in the file, because it is never handed the
+# live file.
+printf 'text/plain=org.gnome.TextEditor.desktop\n[Default Applications]\nimage/png=foo.desktop\n' >"$ETC_MIMEAPPS"
+stub sudo 'if [[ ${1:-} == tee ]]; then : >"${3:-/dev/null}"; fi; exec "$@"'
+run "the run with a truncating writer"
 check 'the entries that were in the file survive a truncating writer' '1' \
   "$(grep -c '^text/plain=org.gnome.TextEditor.desktop$' "$ETC_MIMEAPPS")"
 check 'and the other section survives too' '1' "$(grep -c '^image/png=foo.desktop$' "$ETC_MIMEAPPS")"
-printf '#!/bin/bash\nexec "$@"\n' >"$FAKEBIN/sudo"
-chmod +x "$FAKEBIN/sudo"
 
 printf '\ninstaller system-default contract: %d passed, %d failed\n' "$pass" "$fail"
 (( fail == 0 ))
