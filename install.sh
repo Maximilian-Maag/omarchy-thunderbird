@@ -92,14 +92,19 @@ mimeapps_with_thunderbird() {  # stdin: the current list; stdout: the new one
 }
 
 set_system_default() {
-  local tb_bin
+  local tb_bin new_list
 
+  # The whole new list is computed BEFORE anything opens the file for writing.
+  # `awk < file | tee file` would race: tee truncates its target, and if that
+  # happens before awk has read it the entries that were there are silently lost.
   # /etc/xdg/mimeapps.list — created when missing, rewritten in place otherwise.
   if [[ -f $ETC_XDG_MIMEAPPS ]]; then
-    mimeapps_with_thunderbird <"$ETC_XDG_MIMEAPPS" | as_root tee -- "$ETC_XDG_MIMEAPPS" >/dev/null
+    new_list=$(mimeapps_with_thunderbird <"$ETC_XDG_MIMEAPPS") || return 1
+    printf '%s\n' "$new_list" | as_root tee -- "$ETC_XDG_MIMEAPPS" >/dev/null
   else
+    new_list=$(mimeapps_with_thunderbird </dev/null) || return 1
     as_root install -D -m 0644 /dev/null "$ETC_XDG_MIMEAPPS"
-    mimeapps_with_thunderbird </dev/null | as_root tee -- "$ETC_XDG_MIMEAPPS" >/dev/null
+    printf '%s\n' "$new_list" | as_root tee -- "$ETC_XDG_MIMEAPPS" >/dev/null
   fi
   say "wrote $ETC_XDG_MIMEAPPS"
 
@@ -109,7 +114,8 @@ set_system_default() {
   if [[ -f $SYS_APPS_MIMEAPPS ]]; then
     [[ -f ${SYS_APPS_MIMEAPPS}.bak.thunderbird ]] ||
       as_root cp -- "$SYS_APPS_MIMEAPPS" "${SYS_APPS_MIMEAPPS}.bak.thunderbird"
-    mimeapps_with_thunderbird <"$SYS_APPS_MIMEAPPS" | as_root tee -- "$SYS_APPS_MIMEAPPS" >/dev/null
+    new_list=$(mimeapps_with_thunderbird <"$SYS_APPS_MIMEAPPS") || return 1
+    printf '%s\n' "$new_list" | as_root tee -- "$SYS_APPS_MIMEAPPS" >/dev/null
     say "patched $SYS_APPS_MIMEAPPS"
   fi
 

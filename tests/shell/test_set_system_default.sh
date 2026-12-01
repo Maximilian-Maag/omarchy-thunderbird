@@ -42,23 +42,33 @@ else
   ok "there is no root-run helper script in the checkout"
 fi
 
-# Every privileged call must name a system utility. An interpreter, a relative
-# path or a path under $PLUGIN_DIR is the pattern this repository must not ship.
-if grep -qE '^[[:space:]]*as_root[[:space:]]+(bash|sh|source|exec|python3?|perl|env|\./|"\$(PLUGIN_DIR|PWD)|/)' "$INSTALL"; then
-  bad "install.sh hands root an interpreter or a pathname"
-  grep -nE '^[[:space:]]*as_root[[:space:]]+(bash|sh|source|exec|python3?|perl|env|\./|"\$(PLUGIN_DIR|PWD)|/)' "$INSTALL" | sed 's/^/         /'
-else
-  ok "no privileged call executes an interpreter or a checkout path"
-fi
+# Every privileged call, wherever it sits on its line. A scan anchored at the
+# start of the line would miss `printf '' | as_root bash -c …`, which is exactly
+# the shape this repository must not ship.
+as_root_calls() {
+  awk '
+    /^[[:space:]]*#/ { next }
+    {
+      rest = $0
+      while ((i = index(rest, "as_root")) > 0) {
+        rest = substr(rest, i + 7)
+        if (rest ~ /^[[:space:]]*\(/) continue          # the function definition
+        sub(/^[[:space:]]+/, "", rest)
+        split(rest, w, /[[:space:]]+/)
+        print NR "\t" w[1]
+      }
+    }
+  ' "$INSTALL"
+}
 
-# The writes themselves are fixed argv: allowlist what may follow as_root.
-while IFS= read -r line; do
-  cmd="$(sed -E 's/^[[:space:]]*as_root[[:space:]]+//' <<<"$line" | awk '{print $1}')"
+unexpected=0
+while IFS=$'\t' read -r line cmd; do
   case $cmd in
-    install|tee|cp|ln|mkdir|rm|chmod|chown|update-desktop-database) ok "as_root $cmd is a fixed system utility" ;;
-    *) bad "as_root runs an unexpected command: $cmd" ;;
+    install|tee|cp|ln|mkdir|rm|chmod|chown|update-desktop-database) ;;
+    *) bad "install.sh:$line runs a privileged command that is not a fixed system utility: [$cmd]"; unexpected=1 ;;
   esac
-done < <(grep -E '^[[:space:]]*as_root[[:space:]]' "$INSTALL")
+done < <(as_root_calls)
+(( unexpected )) || ok "every as_root call runs a fixed system utility, wherever it appears on the line"
 
 # ── the throwaway world ───────────────────────────────────────────────────────
 printf 'system-wide registrations\n'
@@ -85,7 +95,15 @@ printf '#!/bin/bash\nexit 0\n' >"$FAKEBIN/update-desktop-database"
 chmod +x "$FAKEBIN"/*
 export PATH="$FAKEBIN:$PATH"
 
-run() { bash "$INSTALL" --system-default; }
+# A failed run is a failed test, not a silent no-op: without this the hash
+# comparisons below would still pass on files the installer never touched.
+run() {  # run <label>
+  local label="$1" out
+  if ! out="$(bash "$INSTALL" --system-default 2>&1)"; then
+    bad "$label exited non-zero"
+    printf '%s\n' "$out" | sed 's/^/        /'
+  fi
+}
 
 # A list of the user's own, with no [Default Applications] header: the section is
 # created and their entries are kept.
@@ -94,10 +112,7 @@ printf 'text/plain=org.gnome.TextEditor.desktop\n[Removed Associations]\nimage/p
 printf '[Default Applications]\ntext/plain=org.gnome.TextEditor.desktop\nx-scheme-handler/mailto=org.kde.kmail2.desktop\n' >"$SYS_MIMEAPPS"
 sys_before="$(sha256sum "$SYS_MIMEAPPS" | cut -d' ' -f1)"
 
-if ! out="$(run 2>&1)"; then
-  bad "install.sh --system-default exited non-zero"
-  printf '%s\n' "$out" | sed 's/^/        /'
-fi
+run "install.sh --system-default"
 
 # /etc/xdg: header added once, our eight lines under it, the user's lines kept.
 check 'the /etc/xdg list gains one [Default Applications] header' '1' "$(grep -c '^\[Default Applications\]$' "$ETC_MIMEAPPS")"
@@ -130,7 +145,7 @@ fi
 # A second run changes nothing and does not stack a second .bak.
 etc_after="$(sha256sum "$ETC_MIMEAPPS" | cut -d' ' -f1)"
 sys_after="$(sha256sum "$SYS_MIMEAPPS" | cut -d' ' -f1)"
-run >/dev/null 2>&1
+run "the second run"
 check 'a second run leaves the /etc/xdg list byte-identical' "$etc_after" "$(sha256sum "$ETC_MIMEAPPS" | cut -d' ' -f1)"
 check 'a second run leaves the Omarchy list byte-identical' "$sys_after" "$(sha256sum "$SYS_MIMEAPPS" | cut -d' ' -f1)"
 check 'the .bak is not overwritten by a second run' "$sys_before" \
@@ -138,8 +153,27 @@ check 'the .bak is not overwritten by a second run' "$sys_before" \
 
 # A missing /etc/xdg list is created rather than failing.
 rm -f "$ETC_MIMEAPPS"
-run >/dev/null 2>&1
+run "the run that creates the /etc/xdg list"
 check 'a missing /etc/xdg list is created' '8' "$(grep -c "=$TB_DESKTOP\$" "$ETC_MIMEAPPS")"
+
+# ── the read completes before anything truncates the file ─────────────────────
+# `awk < list | tee list` looks correct and loses entries: tee truncates its
+# target, and if that lands before awk has read it, the file's own entries are
+# gone. A stub that empties the tee target first reproduces that deterministically,
+# so the fix (compute the whole list, then write) is what this asserts.
+printf 'text/plain=org.gnome.TextEditor.desktop\n[Default Applications]\nimage/png=foo.desktop\n' >"$ETC_MIMEAPPS"
+cat >"$FAKEBIN/sudo" <<STUB
+#!/bin/bash
+if [[ \${1:-} == tee ]]; then : >"\${3:-/dev/null}"; fi
+exec "\$@"
+STUB
+chmod +x "$FAKEBIN/sudo"
+run "the run with a truncating tee"
+check 'the entries that were in the file survive a truncating writer' '1' \
+  "$(grep -c '^text/plain=org.gnome.TextEditor.desktop$' "$ETC_MIMEAPPS")"
+check 'and the other section survives too' '1' "$(grep -c '^image/png=foo.desktop$' "$ETC_MIMEAPPS")"
+printf '#!/bin/bash\nexec "$@"\n' >"$FAKEBIN/sudo"
+chmod +x "$FAKEBIN/sudo"
 
 printf '\ninstaller system-default contract: %d passed, %d failed\n' "$pass" "$fail"
 (( fail == 0 ))
