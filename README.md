@@ -29,7 +29,7 @@
 | Kind | `bar-widget` — entry point `shell/BarWidget.qml` (the unread count) |
 | Licence | MIT |
 | Requires | Omarchy with `omarchy-shell`; `thunderbird` (installed by `install.sh`) |
-| Elevates | `install.sh` needs sudo for the `/usr/local/bin` links, `policies.json` and the system-wide mail registrations |
+| Elevates | `install.sh` needs sudo for the `/usr/local/bin` links, `policies.json` and the system-wide mail registrations. Each elevated step is a fixed-argv call from `install.sh`; no script in this checkout is ever run as root |
 
 The id used to be `Maximilian-Maag.thunderbird`; the marketplace requires lowercase
 community ids, so it changed before the listing existed. Re-running `install.sh` moves
@@ -75,6 +75,14 @@ still the file this plugin ships). A file or mime default that is not ours is le
 
 ```bash
 bash ~/.config/omarchy/plugins/maximilian-maag.thunderbird/install.sh --uninstall
+```
+
+`--system-default` re-applies only the system-wide mail registrations, for when a desktop
+environment or a package update has taken the mail handler back. It runs the same
+fixed-argv writes the install does and touches nothing else:
+
+```bash
+bash ~/.config/omarchy/plugins/maximilian-maag.thunderbird/install.sh --system-default
 ```
 
 ## Themes
@@ -184,7 +192,7 @@ omarchy-thunderbird/
 │   ├── omarchy-thunderbird-watch      — push mail changes to the bar widget
 │   ├── omarchy-thunderbird-rules      — validate the auto-sort rules
 │   ├── policies.json            — managed preferences (allowlisted prefs only)
-│   └── set-system-default       — privileged script: system-wide MIME defaults
+│   └── (no privileged helper: install.sh makes the root writes itself)
 ├── shell/
 │   └── BarWidget.qml       — unread-mail bar widget
 ├── install.sh              — one-shot installer

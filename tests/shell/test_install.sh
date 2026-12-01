@@ -52,13 +52,13 @@ mkdir -p "$TB_BIN_DIR" "$TMP/usr-bin" "$(dirname "$POLICIES_FILE")" "$(dirname "
 
 # A plugin tree whose heavy Python entry points are stubs — install.sh must be exercised end to
 # end, but this is not a test of the XPI build or the CSS renderer. Everything else is the real
-# file: policies.json, bindings.lua, set-system-default and the theme-set hook are shipped as-is.
+# file: policies.json, bindings.lua and the theme-set hook are shipped as-is.
 PLUGIN="$TMP/plugin"
 mkdir -p "$PLUGIN"
 cp "$REPO/install.sh" "$PLUGIN/install.sh"
 cp -r "$REPO/hooks" "$PLUGIN/hooks"
 mkdir -p "$PLUGIN/bin"
-cp "$REPO/bin/bindings.lua" "$REPO/bin/policies.json" "$REPO/bin/set-system-default" "$PLUGIN/bin/"
+cp "$REPO/bin/bindings.lua" "$REPO/bin/policies.json" "$PLUGIN/bin/"
 printf '#!/bin/bash\necho "%s/profile"\n' "$TMP" > "$PLUGIN/bin/omarchy-tb-profile"
 for s in omarchy-thunderbird-apply omarchy-tb-render-css omarchy-thunderbird-rules omarchy-thunderbird-xpi; do
   printf '#!/bin/bash\nexit 0\n' > "$PLUGIN/bin/$s"

@@ -222,10 +222,6 @@
       "reason": "injected into the message display document at runtime (document/browser globals only); it cannot be executed outside a real Thunderbird, so its wording logic is factored into guard-banner-model.js (a mutation target) and the DOM wiring is pinned by static checks in tests/test_unit_extension.py"
     },
     {
-      "path": "bin/set-system-default",
-      "reason": "writes /etc/xdg, /usr/share and /usr/bin as root; no sandbox can run it, so it is pinned by static assertions in tests/shell/test_set_system_default.sh"
-    },
-    {
       "path": "tools/mutator.py",
       "reason": "vendored byte-identical engine tooling, not plugin source; mutating it makes its own self-tests non-terminating (the and->or operator on code_mask's comment guard loops forever), and its shipped self-test only covers ~half its mutants"
     },

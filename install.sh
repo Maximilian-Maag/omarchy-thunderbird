@@ -4,6 +4,7 @@
 #
 #   ./install.sh                     install / update everything
 #   ./install.sh --uninstall         remove what this script installed, and only that
+#   ./install.sh --system-default    re-apply only the system-wide mail registrations
 #
 # install.sh persists changes outside the user's own config — /usr/local/bin symlinks, a
 # policies.json under /usr/lib/thunderbird, the mail mimeapps entries in /etc/xdg and
@@ -60,6 +61,72 @@ as_root() {  # run a command that writes a root-owned location
   elif command -v sudo >/dev/null 2>&1; then sudo "$@"
   else pkexec "$@"
   fi
+}
+
+# ── the system-wide mail defaults ─────────────────────────────────────────────
+# The complete new mimeapps.list is computed here, in the unprivileged shell, and
+# handed to root through a pipe: there is no temporary file for a same-user
+# process to rewrite between our write and root's read, and nothing in this
+# checkout is ever executed as root.
+mimeapps_with_thunderbird() {  # stdin: the current list; stdout: the new one
+  awk -v desktop="$TB_DESKTOP" -v mimes="${MAIL_MIMES[*]}" '
+    BEGIN { n = split(mimes, m, " "); for (i = 1; i <= n; i++) want[m[i]] = 1; header = 0 }
+    $0 == "[Default Applications]" {
+      print
+      if (!header) { for (i = 1; i <= n; i++) print m[i] "=" desktop }
+      header = 1
+      next
+    }
+    {
+      eq = index($0, "=")
+      if (eq > 0) { key = substr($0, 1, eq - 1); if (key in want) next }
+      print
+    }
+    END {
+      if (!header) {
+        print "[Default Applications]"
+        for (i = 1; i <= n; i++) print m[i] "=" desktop
+      }
+    }
+  '
+}
+
+set_system_default() {
+  local tb_bin new_list
+
+  # The whole new list is computed BEFORE anything opens the file for writing.
+  # `awk < file | tee file` would race: tee truncates its target, and if that
+  # happens before awk has read it the entries that were there are silently lost.
+  # /etc/xdg/mimeapps.list — created when missing, rewritten in place otherwise.
+  if [[ -f $ETC_XDG_MIMEAPPS ]]; then
+    new_list=$(mimeapps_with_thunderbird <"$ETC_XDG_MIMEAPPS") || return 1
+    printf '%s\n' "$new_list" | as_root tee -- "$ETC_XDG_MIMEAPPS" >/dev/null
+  else
+    new_list=$(mimeapps_with_thunderbird </dev/null) || return 1
+    as_root install -D -m 0644 /dev/null "$ETC_XDG_MIMEAPPS"
+    printf '%s\n' "$new_list" | as_root tee -- "$ETC_XDG_MIMEAPPS" >/dev/null
+  fi
+  say "wrote $ETC_XDG_MIMEAPPS"
+
+  # /usr/share/applications: keep one copy of the original before the first patch.
+  # The uninstall restores from it and leaves it in place — it is the only copy of
+  # what the system shipped.
+  if [[ -f $SYS_APPS_MIMEAPPS ]]; then
+    [[ -f ${SYS_APPS_MIMEAPPS}.bak.thunderbird ]] ||
+      as_root cp -- "$SYS_APPS_MIMEAPPS" "${SYS_APPS_MIMEAPPS}.bak.thunderbird"
+    new_list=$(mimeapps_with_thunderbird <"$SYS_APPS_MIMEAPPS") || return 1
+    printf '%s\n' "$new_list" | as_root tee -- "$SYS_APPS_MIMEAPPS" >/dev/null
+    say "patched $SYS_APPS_MIMEAPPS"
+  fi
+
+  # The x-email-client link, only when there is a Thunderbird binary to point at.
+  tb_bin="${OMARCHY_TB_BIN:-$(command -v thunderbird 2>/dev/null || echo /usr/bin/thunderbird)}"
+  if [[ -f $tb_bin ]]; then
+    as_root ln -sfn -- "$tb_bin" "$XEMAIL_LINK" && say "linked $XEMAIL_LINK -> $tb_bin"
+  fi
+
+  as_root update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
+  say "system-wide default mail client set to Thunderbird."
 }
 
 unlink_ours() {  # unlink_ours <path> <source it must point at>
@@ -195,6 +262,16 @@ uninstall() {
 
 if [[ ${1:-} == --uninstall ]]; then
   uninstall
+  exit 0
+fi
+
+# Re-apply only the system-wide mail registrations: the same fixed-argv writes the
+# install performs, without touching the profile, the bar or the keybindings. This
+# replaces the old bin/set-system-default, which had to be run as root from the
+# user's own checkout — a path a same-user process can rewrite while the prompt is
+# open, which is a path to running arbitrary code as root.
+if [[ ${1:-} == --system-default ]]; then
+  set_system_default
   exit 0
 fi
 
@@ -366,10 +443,14 @@ for mime in "${MAIL_MIMES[@]}"; do
 done
 echo "  Registered MIME types for user."
 
-# System-wide
-chmod +x "$PLUGIN_DIR/bin/set-system-default"
+# System-wide. Every root write below is a fixed argv call made from this file:
+# install.sh must never hand root a pathname from this checkout. The checkout is
+# user-writable, so a same-user process could replace such a script while the
+# sudo/pkexec authorization is pending and have root run its code — the
+# installer's authorization is for the writes it documents, not for executing
+# whatever happens to sit at that path.
 echo "  Setting system-wide default mail client (requires sudo)..."
-as_root bash "$PLUGIN_DIR/bin/set-system-default"
+set_system_default
 
 # ── Done ──────────────────────────────────────────────────────────────────────
 echo ""
