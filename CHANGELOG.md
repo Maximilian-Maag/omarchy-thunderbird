@@ -2,6 +2,20 @@
 
 All notable changes to omarchy-thunderbird are documented here.
 
+## [Unreleased]
+
+### Security
+- **`install.sh` no longer runs a script from its own checkout as root.** It ended with
+  `as_root bash "$PLUGIN_DIR/bin/set-system-default"`, and the checkout is user-writable:
+  a same-user process could replace that file while the sudo/pkexec authorization was
+  pending and have root execute its code. The system-wide mail writes now happen in
+  `install.sh` itself as fixed-argv calls (`install`, `tee`, `cp`, `ln`,
+  `update-desktop-database`), with the new `mimeapps.list` computed in the unprivileged
+  shell and handed to root through a pipe, so there is no file to swap. `bin/set-system-default`
+  is gone; `install.sh --system-default` replaces it for a manual re-run.
+  `tests/shell/test_set_system_default.sh` drives that path in a throwaway tree and fails
+  if any `as_root` call names an interpreter or a pathname.
+
 ## [1.10.1] — 2026-11-29
 
 ### Fixed
