@@ -15,6 +15,12 @@ All notable changes to omarchy-thunderbird are documented here.
   is gone; `install.sh --system-default` replaces it for a manual re-run.
   `tests/shell/test_set_system_default.sh` drives that path in a throwaway tree and fails
   if any `as_root` call names an interpreter or a pathname.
+- **The system-wide `mimeapps.list` write is all or nothing.** `tee` into the destination
+  truncates it before writing a byte, so a write that failed or was interrupted left the live
+  file empty and the retry then read the damaged one — with no backup for `/etc/xdg/mimeapps.list`.
+  The content is staged beside the destination in the same root-owned directory and renamed into
+  place once complete. `install.sh` also stops reporting success when there is no Thunderbird
+  binary to point at, or when the `x-email-client` link cannot be made.
 
 ## [1.10.1] — 2026-11-29
 

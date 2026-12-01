@@ -91,21 +91,45 @@ mimeapps_with_thunderbird() {  # stdin: the current list; stdout: the new one
   '
 }
 
+# Replace a root-owned list with new content, all or nothing.
+#
+# tee-ing straight into the destination truncates it first: a failed or interrupted
+# write leaves the live file empty or half-written, and the retry then reads the
+# damaged file. The content is staged beside it — in the same root-owned directory,
+# so no user can pre-place or swap the staging path — and renamed over the
+# destination only once it has been written in full.
+write_mimeapps_list() {  # write_mimeapps_list <target> <content>
+  local target="$1" stage="$1.omarchy-new"
+  printf '%s\n' "$2" | as_root tee -- "$stage" >/dev/null || {
+    as_root rm -f -- "$stage"
+    return 1
+  }
+  as_root mv -f -- "$stage" "$target"
+}
+
 set_system_default() {
   local tb_bin new_list
+
+  # Resolve Thunderbird before touching anything: the lists point at a desktop file,
+  # and writing them for a binary that is not installed leaves the desktop pointing
+  # at nothing while reporting success.
+  tb_bin="${OMARCHY_TB_BIN:-$(command -v thunderbird 2>/dev/null || true)}"
+  if [[ -z $tb_bin || ! -x $tb_bin ]]; then
+    echo "  ERROR: thunderbird is not installed — system-wide defaults left unchanged." >&2
+    return 1
+  fi
 
   # The whole new list is computed BEFORE anything opens the file for writing.
   # `awk < file | tee file` would race: tee truncates its target, and if that
   # happens before awk has read it the entries that were there are silently lost.
-  # /etc/xdg/mimeapps.list — created when missing, rewritten in place otherwise.
+  # /etc/xdg/mimeapps.list — created when missing, replaced in place otherwise.
   if [[ -f $ETC_XDG_MIMEAPPS ]]; then
     new_list=$(mimeapps_with_thunderbird <"$ETC_XDG_MIMEAPPS") || return 1
-    printf '%s\n' "$new_list" | as_root tee -- "$ETC_XDG_MIMEAPPS" >/dev/null
   else
     new_list=$(mimeapps_with_thunderbird </dev/null) || return 1
-    as_root install -D -m 0644 /dev/null "$ETC_XDG_MIMEAPPS"
-    printf '%s\n' "$new_list" | as_root tee -- "$ETC_XDG_MIMEAPPS" >/dev/null
+    as_root install -D -m 0644 /dev/null "$ETC_XDG_MIMEAPPS" || return 1
   fi
+  write_mimeapps_list "$ETC_XDG_MIMEAPPS" "$new_list" || return 1
   say "wrote $ETC_XDG_MIMEAPPS"
 
   # /usr/share/applications: keep one copy of the original before the first patch.
@@ -113,17 +137,16 @@ set_system_default() {
   # what the system shipped.
   if [[ -f $SYS_APPS_MIMEAPPS ]]; then
     [[ -f ${SYS_APPS_MIMEAPPS}.bak.thunderbird ]] ||
-      as_root cp -- "$SYS_APPS_MIMEAPPS" "${SYS_APPS_MIMEAPPS}.bak.thunderbird"
+      as_root cp -- "$SYS_APPS_MIMEAPPS" "${SYS_APPS_MIMEAPPS}.bak.thunderbird" || return 1
     new_list=$(mimeapps_with_thunderbird <"$SYS_APPS_MIMEAPPS") || return 1
-    printf '%s\n' "$new_list" | as_root tee -- "$SYS_APPS_MIMEAPPS" >/dev/null
+    write_mimeapps_list "$SYS_APPS_MIMEAPPS" "$new_list" || return 1
     say "patched $SYS_APPS_MIMEAPPS"
   fi
 
-  # The x-email-client link, only when there is a Thunderbird binary to point at.
-  tb_bin="${OMARCHY_TB_BIN:-$(command -v thunderbird 2>/dev/null || echo /usr/bin/thunderbird)}"
-  if [[ -f $tb_bin ]]; then
-    as_root ln -sfn -- "$tb_bin" "$XEMAIL_LINK" && say "linked $XEMAIL_LINK -> $tb_bin"
-  fi
+  # The x-email-client link. A failure here must not be swallowed by `&&`: that
+  # leaves the install reporting success with no system mail client.
+  as_root ln -sfn -- "$tb_bin" "$XEMAIL_LINK" || return 1
+  say "linked $XEMAIL_LINK -> $tb_bin"
 
   as_root update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
   say "system-wide default mail client set to Thunderbird."
