@@ -41,6 +41,10 @@ XEMAIL_LINK="$TMP/usr-bin/x-email-client"
 TB_BIN_FILE="$TMP/thunderbird-bin"
 export OMARCHY_TB_BIN_DIR="$TB_BIN_DIR"
 export OMARCHY_TB_POLICIES_FILE="$POLICIES_FILE"
+# The path overrides above are honoured only in this explicit test mode: without it
+# install.sh keeps the fixed system destinations, so a caller cannot redirect a root
+# write just by exporting one (see the negative case at the end of this file).
+export OMARCHY_TB_TEST_ROOT=1
 export OMARCHY_TB_ETC_XDG_MIMEAPPS="$ETC_XDG_MIMEAPPS"
 export OMARCHY_TB_SYS_MIMEAPPS="$SYS_APPS_MIMEAPPS"
 export OMARCHY_TB_XEMAIL_LINK="$XEMAIL_LINK"

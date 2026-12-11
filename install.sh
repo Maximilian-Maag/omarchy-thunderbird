@@ -38,11 +38,20 @@ MAIL_MIMES=(
 )
 BACKENDS=(omarchy-thunderbird-unread omarchy-thunderbird-calendar omarchy-thunderbird-watch)
 
-TB_BIN_DIR="${OMARCHY_TB_BIN_DIR:-/usr/local/bin}"
-POLICIES_FILE="${OMARCHY_TB_POLICIES_FILE:-/usr/lib/thunderbird/distribution/policies.json}"
-ETC_XDG_MIMEAPPS="${OMARCHY_TB_ETC_XDG_MIMEAPPS:-/etc/xdg/mimeapps.list}"
-SYS_APPS_MIMEAPPS="${OMARCHY_TB_SYS_MIMEAPPS:-/usr/share/applications/mimeapps.list}"
-XEMAIL_LINK="${OMARCHY_TB_XEMAIL_LINK:-/usr/bin/x-email-client}"
+# The destinations of the privileged writes are FIXED system paths. The OMARCHY_TB_* overrides
+# below exist only so the suites can run the same code against a throwaway tree; honouring them
+# in a real install lets any same-user process set one and have root write (or delete, on
+# --uninstall) wherever it likes — the same class of bug as executing a checkout path as root.
+# So they are read only under OMARCHY_TB_TEST_ROOT, which the suites set, and never otherwise.
+TB_TEST_ROOT="${OMARCHY_TB_TEST_ROOT:-}"
+tb_path() {  # tb_path <override variable name> <fixed production path>
+  if [[ -n $TB_TEST_ROOT ]]; then printf '%s' "${!1:-$2}"; else printf '%s' "$2"; fi
+}
+TB_BIN_DIR="$(tb_path OMARCHY_TB_BIN_DIR /usr/local/bin)"
+POLICIES_FILE="$(tb_path OMARCHY_TB_POLICIES_FILE /usr/lib/thunderbird/distribution/policies.json)"
+ETC_XDG_MIMEAPPS="$(tb_path OMARCHY_TB_ETC_XDG_MIMEAPPS /etc/xdg/mimeapps.list)"
+SYS_APPS_MIMEAPPS="$(tb_path OMARCHY_TB_SYS_MIMEAPPS /usr/share/applications/mimeapps.list)"
+XEMAIL_LINK="$(tb_path OMARCHY_TB_XEMAIL_LINK /usr/bin/x-email-client)"
 
 USER_MIMEAPPS="$CONFIG_HOME/mimeapps.list"
 HYPR_CONFIG_DIR="$CONFIG_HOME/hypr"
@@ -113,7 +122,7 @@ set_system_default() {
   # Resolve Thunderbird before touching anything: the lists point at a desktop file,
   # and writing them for a binary that is not installed leaves the desktop pointing
   # at nothing while reporting success.
-  tb_bin="${OMARCHY_TB_BIN:-$(command -v thunderbird 2>/dev/null || true)}"
+  tb_bin="$(tb_path OMARCHY_TB_BIN "$(command -v thunderbird 2>/dev/null || true)")"
   if [[ -z $tb_bin || ! -x $tb_bin ]]; then
     echo "  ERROR: thunderbird is not installed — system-wide defaults left unchanged." >&2
     return 1
