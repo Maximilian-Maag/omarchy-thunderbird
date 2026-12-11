@@ -5,6 +5,15 @@ All notable changes to omarchy-thunderbird are documented here.
 ## [Unreleased]
 
 ### Security
+- **The destinations of the privileged writes no longer come from the environment.** The
+  `OMARCHY_TB_*` path overrides exist so the suites can drive the same code against a throwaway
+  tree, but they were read unconditionally: a same-user process that exported one and waited for
+  the authorization prompt had root write — and, on `--uninstall`, delete — at a path of its
+  choosing (#17, carried over from the marketplace review). They are honoured only under
+  `OMARCHY_TB_TEST_ROOT`, which the two shell suites set, so the production paths are the fixed
+  system ones whatever the caller's environment says. `tests/shell/test_set_system_default.sh`
+  records the privileged argv with the overrides set and no test mode and requires
+  `/etc/xdg/mimeapps.list`, never the caller's tree; that case fails against the old `install.sh`.
 - **`install.sh` no longer runs a script from its own checkout as root.** It ended with
   `as_root bash "$PLUGIN_DIR/bin/set-system-default"`, and the checkout is user-writable:
   a same-user process could replace that file while the sudo/pkexec authorization was

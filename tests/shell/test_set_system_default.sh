@@ -85,6 +85,10 @@ printf '#!/bin/bash\nexit 0\n' >"$TB_BIN_FILE" || exit 1
 chmod +x "$TB_BIN_FILE" || exit 1
 [[ -x $TB_BIN_FILE ]] || { echo "cannot make the stub binary executable" >&2; exit 1; }
 
+# The path overrides above are honoured only in this explicit test mode: without it
+# install.sh keeps the fixed system destinations, so a caller cannot redirect a root
+# write just by exporting one (see the negative case at the end of this file).
+export OMARCHY_TB_TEST_ROOT=1
 export OMARCHY_TB_ETC_XDG_MIMEAPPS="$ETC_MIMEAPPS"
 export OMARCHY_TB_SYS_MIMEAPPS="$SYS_MIMEAPPS"
 export OMARCHY_TB_XEMAIL_LINK="$XEMAIL_LINK"
@@ -213,6 +217,25 @@ run "the run with a truncating writer"
 check 'the entries that were in the file survive a truncating writer' '1' \
   "$(grep -c '^text/plain=org.gnome.TextEditor.desktop$' "$ETC_MIMEAPPS")"
 check 'and the other section survives too' '1' "$(grep -c '^image/png=foo.desktop$' "$ETC_MIMEAPPS")"
+
+# ── the overrides are not root destinations outside test mode ────────────────
+# A same-user process can export OMARCHY_TB_ETC_XDG_MIMEAPPS as easily as this suite can.
+# Without OMARCHY_TB_TEST_ROOT the write must still target the fixed system path, so the
+# recorded privileged argv names /etc/xdg/mimeapps.list and never the caller's tree.
+printf 'overrides do not redirect a privileged write\n'
+RECORD="$TMP/recorded-argv"
+ARGV_BIN="$TMP/fakebin-argv"
+mkdir -p "$ARGV_BIN"
+printf '#!/bin/bash\nprintf "%%s\\n" "$*" >>"%s"\nexit 0\n' "$RECORD" >"$ARGV_BIN/sudo"
+printf '#!/bin/bash\nexit 0\n' >"$ARGV_BIN/thunderbird"
+printf '#!/bin/bash\nexit 0\n' >"$ARGV_BIN/update-desktop-database"
+chmod +x "$ARGV_BIN/sudo" "$ARGV_BIN/thunderbird" "$ARGV_BIN/update-desktop-database"
+env -u OMARCHY_TB_TEST_ROOT PATH="$ARGV_BIN:/usr/bin:/bin" bash "$INSTALL" --system-default >/dev/null 2>&1
+fixed_hits="$(grep -c '/etc/xdg/mimeapps.list' "$RECORD" 2>/dev/null || true)"
+caller_hits="$(grep -cF -- "$ETC_MIMEAPPS" "$RECORD" 2>/dev/null || true)"
+(( fixed_hits > 0 )) && ok "the privileged write names the fixed /etc/xdg path ($fixed_hits calls)" \
+  || bad "no privileged call named /etc/xdg/mimeapps.list"
+check 'the caller-supplied path is never a root destination' '0' "${caller_hits:-0}"
 
 printf '\ninstaller system-default contract: %d passed, %d failed\n' "$pass" "$fail"
 (( fail == 0 ))
