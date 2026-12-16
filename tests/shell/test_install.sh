@@ -190,6 +190,16 @@ check_gone 'the system-wide link an earlier release left is removed' \
 check_alive 'a foreign file in that directory is not' \
   "$LEGACY_BIN_DIR/omarchy-thunderbird-calendar"
 
+# The same link, under the id this plugin shipped with before the marketplace required lowercase
+# ids: still a command in system PATH space that the user's checkout can rewrite.
+OLD_ID_DIR="$XDG_CONFIG_HOME/omarchy/plugins/Maximilian-Maag.thunderbird"
+mkdir -p "$OLD_ID_DIR/bin"
+cp "$REPO/bin/omarchy-thunderbird-unread" "$OLD_ID_DIR/bin/"
+ln -sf "$OLD_ID_DIR/bin/omarchy-thunderbird-unread" "$LEGACY_BIN_DIR/omarchy-thunderbird-unread"
+run >/dev/null 2>&1
+check_gone 'a link into the pre-rename checkout is removed too' \
+  "$LEGACY_BIN_DIR/omarchy-thunderbird-unread"
+
 # ── uninstall ─────────────────────────────────────────────────────────────────
 out="$(run --uninstall 2>&1)"; code=$?
 check 'uninstalling succeeds' '0' "$code"
