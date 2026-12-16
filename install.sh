@@ -112,12 +112,46 @@ put_link() {  # put_link <target> <link>
 # unprivileged, and reaches root through a pipe — nothing in this checkout runs as root.
 POLICIES_MERGE="$PLUGIN_DIR/tools/merge_policies.py"
 POLICIES_BACKUP_SUFFIX=".pre-omarchy-thunderbird"
+POLICIES_OWNED_SUFFIX=".omarchy-thunderbird"
 
-policies_render() {  # stdin: the current file; stdout: the merged or withdrawn file
+policies_render() {  # stdin: the current file; stdout: the merged or withdrawn document
   local -a mode=()
-  [[ ${1:-} == --remove ]] && mode=(--remove)
-  python3 "$POLICIES_MERGE" "${mode[@]}" --ours "$PLUGIN_DIR/bin/policies.json" \
-    --path "$POLICIES_FILE"
+  case ${1:-} in
+  --remove) mode=(--remove) ;;
+  --json) mode=(--json) ;;
+  esac
+  python3 "$POLICIES_MERGE" "${mode[@]}" ${2:+--owned-json "$2"} \
+    --ours "$PLUGIN_DIR/bin/policies.json" --path "$POLICIES_FILE"
+}
+
+# One field of the tool's --json output, as text. The document is re-rendered here with the
+# same indentation and ordering the tool uses, so a round trip stays byte-stable.
+policies_field() {  # policies_field <document|added>
+  python3 -c '
+import json, sys
+field = sys.argv[1]
+data = json.load(sys.stdin)
+if field == "added":
+    print(json.dumps(data["added"], sort_keys=True))
+else:
+    print(json.dumps(data["file"], indent=2, sort_keys=True))
+' "$1"
+}
+
+# The recorded ownership list plus what this run inserted, without duplicates and in a stable
+# order — a re-install must not forget the entries the first one added.
+policies_union() {  # stdin: this run's added list; argument: the list already recorded
+  python3 -c '
+import json, sys
+fresh = json.load(sys.stdin)
+try:
+    recorded = json.loads(sys.argv[1]) if sys.argv[1] else []
+except ValueError:
+    recorded = []
+if not isinstance(recorded, list):
+    recorded = []
+print(json.dumps(sorted(set(recorded) | set(fresh))))
+' "${1:-}"
 }
 
 # Does the JSON on stdin say the same thing as the file given? Formatting does not count.
@@ -131,34 +165,56 @@ sys.exit(0 if same else 1)' "$1"
 }
 
 install_policies() {
-  local current="" merged
+  local current="" payload merged added owned="" marker recorded=""
+  marker="$POLICIES_FILE$POLICIES_OWNED_SUFFIX"
   [[ -r $POLICIES_FILE ]] && current=$(cat "$POLICIES_FILE")
-  if ! merged=$(printf '%s' "$current" | policies_render); then
+  if ! payload=$(printf '%s' "$current" | policies_render --json); then
     warn "$POLICIES_FILE is not readable as JSON — left alone."
     return 1
   fi
-  if [[ $merged == "$current" ]]; then
-    echo "  $POLICIES_FILE already carries the plugin's managed preferences."
-    return 0
-  fi
-  # The administrator's copy is kept once, beside the file, before the first merge.
-  if [[ -f $POLICIES_FILE && ! -f "$POLICIES_FILE$POLICIES_BACKUP_SUFFIX" ]]; then
+  merged=$(printf '%s' "$payload" | policies_field document)
+  added=$(printf '%s' "$payload" | policies_field added)
+  # Which entries are ours is recorded, not inferred: the withdrawal may only remove what this
+  # installer inserted, and a second install has to keep the first one's record.
+  [[ -r $marker ]] && recorded=$(cat "$marker" 2>/dev/null || true)
+  owned=$(printf '%s' "$added" | policies_union "$recorded")
+  # The administrator's copy is kept once, before the first merge — and only before the first
+  # one: after that the file is partly ours, and a backup of it would be a copy of our own work.
+  if [[ -f $POLICIES_FILE && -z $recorded && ! -f "$POLICIES_FILE$POLICIES_BACKUP_SUFFIX" ]]; then
     as_root cp "$POLICIES_FILE" "$POLICIES_FILE$POLICIES_BACKUP_SUFFIX"
   fi
   as_root mkdir -p "$(dirname "$POLICIES_FILE")"
-  printf '%s\n' "$merged" | as_root tee "$POLICIES_FILE" >/dev/null
-  echo "  Merged the plugin's managed preferences into $POLICIES_FILE."
+  if [[ $merged != "$current" ]]; then
+    printf '%s\n' "$merged" | as_root tee "$POLICIES_FILE" >/dev/null
+    echo "  Merged the plugin's managed preferences into $POLICIES_FILE."
+  else
+    echo "  $POLICIES_FILE already carries the plugin's managed preferences."
+  fi
+  if [[ $owned != "$recorded" ]]; then
+    printf '%s\n' "$owned" | as_root tee "$marker" >/dev/null
+  fi
 }
 
 remove_policies() {
-  local current merged backup
+  local current merged backup marker owned
   backup="$POLICIES_FILE$POLICIES_BACKUP_SUFFIX"
-  [[ -e $POLICIES_FILE ]] || return 0
+  marker="$POLICIES_FILE$POLICIES_OWNED_SUFFIX"
+  [[ -e $POLICIES_FILE ]] || {
+    as_root rm -f "$marker" 2>/dev/null || true
+    return 0
+  }
   current=$(cat "$POLICIES_FILE" 2>/dev/null) || {
     warn "$POLICIES_FILE is not readable — left alone."
     return 0
   }
-  merged=$(printf '%s' "$current" | policies_render --remove) || {
+  # Without the record of what an install inserted there is nothing to withdraw safely: a value
+  # that happens to equal ours may be the administrator's own choice.
+  if [[ ! -r $marker ]]; then
+    warn "no record of which policies this plugin inserted — $POLICIES_FILE is left alone."
+    return 0
+  fi
+  owned=$(cat "$marker" 2>/dev/null || true)
+  merged=$(printf '%s' "$current" | policies_render --remove "$owned") || {
     warn "$POLICIES_FILE is not readable as JSON — left alone."
     return 0
   }
@@ -171,6 +227,7 @@ remove_policies() {
     else
       as_root rm -f "$POLICIES_FILE" && say "removed $POLICIES_FILE"
     fi
+    as_root rm -f "$marker" 2>/dev/null || true
     return 0
   fi
   # A merge changes the file's formatting even when the administrator's content comes back
@@ -178,6 +235,7 @@ remove_policies() {
   if [[ -f $backup ]] && printf '%s' "$merged" | policies_matches "$backup"; then
     as_root cp "$backup" "$POLICIES_FILE" &&
       say "restored $POLICIES_FILE from its backup (kept)"
+    as_root rm -f "$marker" 2>/dev/null || true
     return 0
   fi
   # Nothing of ours left to withdraw: leave the file exactly as it is, formatting included.
@@ -186,6 +244,8 @@ remove_policies() {
     return 0
   fi
   printf '%s\n' "$merged" | as_root tee "$POLICIES_FILE" >/dev/null
+  # Nothing of ours is left to withdraw on a second run, so the record goes with it.
+  as_root rm -f "$marker" 2>/dev/null || true
   say "withdrew the plugin's managed preferences from $POLICIES_FILE"
 }
 

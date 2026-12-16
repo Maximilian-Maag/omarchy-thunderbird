@@ -29,7 +29,7 @@ def load_module(name, path):
 tool = load_module("merge_policies", TOOL_PATH)
 
 
-def run(ours, current, remove=False):
+def run(ours, current, remove=False, as_json=False):
     """The tool as a person runs it: ours on a path, the current file on stdin."""
     import tempfile
 
@@ -39,6 +39,8 @@ def run(ours, current, remove=False):
         argv = ["--ours", str(path)]
         if remove:
             argv.insert(0, "--remove")
+        if as_json:
+            argv.insert(0, "--json")
         out, err = io.StringIO(), io.StringIO()
         stdin = io.StringIO(json.dumps(current) if current is not None else "")
         import sys
@@ -54,6 +56,9 @@ def run(ours, current, remove=False):
 
 
 OURS = {"DisableTelemetry": True, "Preferences": {"mail.a": {"Value": 1, "Status": "default"}}}
+# The ownership cases use the policies the plugin actually ships, because the point is what the
+# installer records about *its own* entries.
+SHIPPED = json.loads((REPO / "bin/policies.json").read_text())["policies"]
 
 
 class MergeCase(unittest.TestCase):
@@ -113,33 +118,6 @@ class MergeCase(unittest.TestCase):
         self.assertEqual(out.getvalue(), "")
 
 
-class WithdrawCase(unittest.TestCase):
-    def test_our_entries_are_taken_back_out(self):
-        code, out, _ = run(OURS, {"policies": OURS}, remove=True)
-        self.assertEqual(code, 0)
-        self.assertEqual(json.loads(out), {})
-
-    def test_an_administrators_entry_beside_ours_stays(self):
-        current = {"policies": dict(OURS, Cookies={"Allow": ["https://x.test"]})}
-        remaining = json.loads(run(OURS, current, remove=True)[1])["policies"]
-        self.assertEqual(remaining, {"Cookies": {"Allow": ["https://x.test"]}})
-
-    def test_an_entry_someone_edited_afterwards_stays(self):
-        current = {"policies": dict(OURS, DisableTelemetry=False)}
-        remaining = json.loads(run(OURS, current, remove=True)[1])["policies"]
-        self.assertEqual(remaining, {"DisableTelemetry": False})
-
-    def test_a_nested_entry_edited_afterwards_stays(self):
-        current = {"policies": {"Preferences": {"mail.a": {"Value": 9}}}}
-        remaining = json.loads(run(OURS, current, remove=True)[1])["policies"]
-        self.assertEqual(remaining, {"Preferences": {"mail.a": {"Value": 9}}})
-
-    def test_nothing_of_ours_leaves_the_file_alone(self):
-        current = {"policies": {"Cookies": {"Allow": ["https://x.test"]}}}
-        out = json.loads(run(OURS, current, remove=True)[1])
-        self.assertEqual(out, current)
-
-
 class RenderCase(unittest.TestCase):
     """The text this tool prints is what root writes, so its shape is asserted, not implied."""
 
@@ -160,6 +138,100 @@ class RenderCase(unittest.TestCase):
     def test_ours_is_required(self):
         with self.assertRaises(SystemExit):
             tool.main([])
+
+
+class OwnershipCase(unittest.TestCase):
+    """What a withdrawal may remove is recorded at install time, never inferred from a value.
+
+    The reviewer's case: an administrator who already set `DisableTelemetry: true` before the
+    plugin was installed. The value matches ours, so a value-equality rule would delete their
+    entry on uninstall. The merge therefore reports which entries it *inserted*, the installer
+    keeps that list beside the file, and the withdrawal is limited to it.
+    """
+
+    def merge_with_ownership(self, current):
+        code, out, _ = run(SHIPPED, current, as_json=True)
+        self.assertEqual(code, 0)
+        return json.loads(out)
+
+    def test_an_entry_the_administrator_already_had_is_not_recorded_as_ours(self):
+        merged = self.merge_with_ownership({"policies": {"DisableTelemetry": True}})
+        self.assertNotIn("DisableTelemetry", merged["added"])
+        self.assertIn("DisableAppUpdate", merged["added"])
+
+    def test_a_nested_preference_is_recorded_by_its_full_key(self):
+        merged = self.merge_with_ownership({"policies": {"Preferences": {"other.pref": {"Value": 1}}}})
+        self.assertIn("Preferences\x1fmail.shell.checkDefaultClient", merged["added"])
+
+    def test_an_administrators_matching_entry_survives_the_withdrawal(self):
+        current = {"policies": {"DisableTelemetry": True}}
+        merged = self.merge_with_ownership(current)
+        remaining = withdraw_with(merged["file"], merged["added"])
+        self.assertEqual(remaining["policies"].get("DisableTelemetry"), True)
+
+    def test_an_entry_we_inserted_is_withdrawn(self):
+        merged = self.merge_with_ownership({"policies": {}})
+        remaining = withdraw_with(merged["file"], merged["added"])
+        self.assertEqual(remaining, {})
+
+    def test_an_entry_we_inserted_and_someone_changed_stays(self):
+        merged = self.merge_with_ownership({"policies": {}})
+        edited = json.loads(json.dumps(merged["file"]))
+        edited["policies"]["DisableTelemetry"] = False
+        remaining = withdraw_with(edited, merged["added"])
+        self.assertEqual(remaining["policies"], {"DisableTelemetry": False})
+
+    def test_a_nested_entry_we_inserted_goes_and_theirs_stays(self):
+        merged = self.merge_with_ownership({"policies": {"Preferences": {"other.pref": {"Value": 1}}}})
+        remaining = withdraw_with(merged["file"], merged["added"])
+        self.assertEqual(remaining["policies"], {"Preferences": {"other.pref": {"Value": 1}}})
+
+
+
+    def test_a_container_replaced_with_a_list_is_survived(self):
+        """The recorded path may point below something that is no longer an object."""
+        current = {"policies": {"Preferences": []}}
+        owned = ["Preferences\x1fmail.shell.checkDefaultClient"]
+        self.assertEqual(withdraw_with(current, owned), current)
+
+    def test_resolve_refuses_a_path_below_a_scalar(self):
+        # A string is the interesting case: `"b" in "abc"` is true, so only the type check stops
+        # the walk, and without it the walk would raise TypeError instead of KeyError.
+        with self.assertRaises(KeyError):
+            tool.resolve({"a": "abc"}, "a\x1fb")
+        with self.assertRaises(KeyError):
+            tool.resolve({"a": [1]}, "a\x1fb")
+
+    def test_record_refuses_a_non_object_container(self):
+        with self.assertRaises(KeyError):
+            tool.record({"a": [1]}, "a\x1fb")
+
+    def test_an_empty_record_withdraws_nothing(self):
+        current = {"policies": dict(OURS)}
+        self.assertEqual(withdraw_with(current, []), current)
+
+
+def withdraw_with(document, owned):
+    """The tool's withdrawal, as the uninstaller runs it: owned list on the command line."""
+    import sys
+
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as tmp:
+        path = pathlib.Path(tmp) / "ours.json"
+        path.write_text(json.dumps({"policies": SHIPPED}))
+        out = io.StringIO()
+        saved = sys.stdin
+        sys.stdin = io.StringIO(json.dumps(document))
+        try:
+            with redirect_stdout(out):
+                code = tool.main([
+                    "--remove", "--ours", str(path), "--owned-json", json.dumps(owned),
+                ])
+        finally:
+            sys.stdin = saved
+    assert code == 0
+    return json.loads(out.getvalue())
 
 
 if __name__ == "__main__":

@@ -63,7 +63,9 @@ The install script:
 5. Links the widget backends (`omarchy-thunderbird-unread` and its siblings) into
    `~/.local/bin`, on the user's own `PATH`
 6. Merges the plugin's managed prefs into `/usr/lib/thunderbird/distribution/policies.json`
-   (an existing file keeps every key and value it already has, and a copy is kept beside it)
+   (an existing file keeps every key and value it already has, a copy is kept beside it, and
+   the entries the install inserted are recorded in `policies.json.omarchy-thunderbird` so
+   `--uninstall` can take back exactly those — never an entry that was already there)
 7. Installs the `theme-set` hook for automatic theme switching
 8. Adds Thunderbird to Hyprland autostart (opens on workspace 4)
 9. Sets Thunderbird as the default mail client (user + system levels)

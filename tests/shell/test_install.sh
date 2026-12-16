@@ -244,7 +244,7 @@ check_alive 'a foreign file at a backend path survives' "$TB_BIN_DIR/omarchy-thu
 check_alive 'a foreign bindings fragment survives' "$XDG_CONFIG_HOME/hypr/thunderbird-bindings.lua"
 check_alive 'a foreign theme-set hook survives' "$XDG_CONFIG_HOME/omarchy/hooks/theme-set.d/thunderbird-theme-set"
 check 'and every refusal is reported' '3' \
-  "$(printf '%s\n' "$out" | grep -c 'is not ours\|is still ours')"
+  "$(printf '%s\n' "$out" | grep -c 'is not ours\|is still ours\|no record of which policies')"
 
 # ── an administrator's policies.json is merged, never overwritten ────────────
 # The distribution file is one file that may already carry an administrator's managed
@@ -266,6 +266,19 @@ run --uninstall >/dev/null 2>&1
 check 'the withdrawal puts the administrator'"'"'s file back' "$ADMIN_BEFORE" "$(sha "$POLICIES_FILE")"
 check 'and our merged keys are gone from it' '0' \
   "$(grep -c 'disable_remote_image' "$POLICIES_FILE")"
+
+# ── an entry the administrator already had is not ours to remove ─────────────
+# The same key with the same value as ours: only the record of what the install actually
+# inserted tells the two apart, and only that record may drive the withdrawal.
+rm -f "$POLICIES_FILE" "${POLICIES_FILE}.pre-omarchy-thunderbird" "${POLICIES_FILE}.omarchy-thunderbird"
+printf '{"policies":{"DisableTelemetry":true}}' > "$POLICIES_FILE"
+ADMIN_SAME="$(sha "$POLICIES_FILE")"
+run >/dev/null 2>&1
+run --uninstall >/dev/null 2>&1
+check 'an entry the administrator already had with our value survives' 'True' \
+  "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["policies"]["DisableTelemetry"])' "$POLICIES_FILE")"
+check 'and the file is back to what they had' "$ADMIN_SAME" "$(sha "$POLICIES_FILE")"
+check 'with none of our entries left in it' '0' "$(grep -c 'disable_remote_image' "$POLICIES_FILE")"
 
 # ── a mime default that is not ours is left alone ─────────────────────────────
 # Install, then point mailto somewhere else, as a desktop does when the user picks a handler.
