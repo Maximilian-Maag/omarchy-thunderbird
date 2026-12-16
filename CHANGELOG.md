@@ -4,6 +4,11 @@ All notable changes to omarchy-thunderbird are documented here.
 
 ## [Unreleased]
 
+### Added
+- `preview.png`, the card image the marketplace requires for a new submission (#18638).
+
+## [Unreleased]
+
 ### Security
 - **The destinations of the privileged writes no longer come from the environment.** The
   `OMARCHY_TB_*` path overrides exist so the suites can drive the same code against a throwaway
