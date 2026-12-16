@@ -4,6 +4,8 @@ All notable changes to omarchy-thunderbird are documented here.
 
 ## [Unreleased]
 
+## [1.11.0] - 2026-12-16
+
 ### Added
 - `preview.png`, the card image the marketplace requires for a new submission.
 
