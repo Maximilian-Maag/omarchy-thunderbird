@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
-"""Package the guard extension as an .xpi and install it into the profile.
+"""Package the guard extension as an .xpi, and install a signed build into the profile.
 
-Thunderbird loads add-ons from ``<profile>/extensions/<gecko-id>.xpi``. With
-``xpinstall.signatures.required=false`` — set in the profile's ``user.js``, since
-``xpinstall.*`` is outside the enterprise-policy allowlist — an unsigned, self-built
-add-on loads from there, so a personal guard extension needs no AMO signing.
+Thunderbird loads an add-on from ``<profile>/extensions/<gecko-id>.xpi`` only when it is
+signed; the alternative — ``xpinstall.signatures.required=false`` in the profile's
+``user.js`` — switches signature checking off for every add-on in the profile, which is not
+something this plugin does. So the installer loads a *signed* xpi and nothing else.
 
-    omarchy-thunderbird-xpi --build              # write build/omarchy-thunderbird-guard.xpi
-    omarchy-thunderbird-xpi --install            # build + copy into the profile
-    omarchy-thunderbird-xpi --print-id           # the gecko id (used as the filename)
+    omarchy-thunderbird-xpi --build                       # the unsigned build, to be signed
+    omarchy-thunderbird-xpi --install --signed-xpi FILE    # install a signed build
+    omarchy-thunderbird-xpi --print-id                     # the gecko id (the file name)
+
+Sign the build through addons.mozilla.org's unlisted channel (Developers hub → Submit a new
+add-on → "On your own site"), download the signed file, and pass it with ``--signed-xpi``.
+``--allow-unsigned`` installs our own build anyway, for a person who has decided to run
+unsigned add-ons: it writes no preference and names the switch they must set themselves.
 
 The archive is deterministic (sorted entries, fixed timestamps) so the same sources
 produce a byte-identical xpi.
@@ -96,6 +101,20 @@ def resolve_profile(explicit):
     return pathlib.Path(result.stdout.strip())
 
 
+# The files an AMO-signed archive carries beside the add-on: a signature block and the signed
+# manifest digest. An archive without them is an add-on Thunderbird will refuse to load.
+SIGNATURE_ENTRIES = ("META-INF/mozilla.rsa", "META-INF/mozilla.sf")
+
+
+def is_signed(archive: pathlib.Path) -> bool:
+    try:
+        with zipfile.ZipFile(archive) as zipped:
+            names = set(zipped.namelist())
+    except (OSError, zipfile.BadZipFile):
+        return False
+    return all(name in names for name in SIGNATURE_ENTRIES)
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Build/install the guard extension")
     parser.add_argument("--build", action="store_true")
@@ -104,6 +123,17 @@ def main(argv=None) -> int:
     parser.add_argument("--out", default=str(DEFAULT_OUT))
     parser.add_argument("--profile", default=None)
     parser.add_argument("--extension-dir", default=str(EXT_DIR))
+    parser.add_argument(
+        "--signed-xpi",
+        default=None,
+        help="an xpi signed by addons.mozilla.org, installed instead of our own build",
+    )
+    parser.add_argument(
+        "--allow-unsigned",
+        action="store_true",
+        help="install our own unsigned build; writes no preference, so the profile must already "
+        "allow unsigned add-ons",
+    )
     args = parser.parse_args(argv)
 
     ext_dir = pathlib.Path(args.extension_dir)
@@ -115,7 +145,21 @@ def main(argv=None) -> int:
         return 0
 
     out = pathlib.Path(args.out)
-    if args.build or args.install:
+    source = pathlib.Path(args.signed_xpi) if args.signed_xpi else None
+
+    if source is not None:
+        # A signed build is installed as it is: rebuilding would replace the signature.
+        if not source.is_file():
+            print("omarchy-thunderbird-xpi: %s does not exist" % source, file=sys.stderr)
+            return 1
+        if not is_signed(source):
+            print(
+                "omarchy-thunderbird-xpi: %s carries no signature — Thunderbird would refuse it"
+                % source,
+                file=sys.stderr,
+            )
+            return 1
+    elif args.build or args.install:
         try:
             build_xpi(ext_dir, out)
         except (OSError, ValueError) as exc:
@@ -124,6 +168,22 @@ def main(argv=None) -> int:
         print("built %s" % out)
 
     if args.install:
+        if source is None:
+            if not args.allow_unsigned:
+                print(
+                    "omarchy-thunderbird-xpi: only a signed xpi is installed. Sign the build at "
+                    "addons.mozilla.org (unlisted channel) and pass --signed-xpi, or pass "
+                    "--allow-unsigned to load this build in a profile that already permits it.",
+                    file=sys.stderr,
+                )
+                return 1
+            print(
+                "omarchy-thunderbird-xpi: installing an unsigned build; this plugin writes no "
+                "preference for it. Thunderbird loads it only when the profile already has "
+                "xpinstall.signatures.required set to false by its owner.",
+                file=sys.stderr,
+            )
+            source = out
         profile = resolve_profile(args.profile)
         if profile is None or not profile.is_dir():
             print("omarchy-thunderbird-xpi: no Thunderbird profile found", file=sys.stderr)
@@ -131,7 +191,7 @@ def main(argv=None) -> int:
         dest_dir = profile / "extensions"
         dest_dir.mkdir(parents=True, exist_ok=True)
         dest = dest_dir / ("%s.xpi" % gecko_id)
-        dest.write_bytes(out.read_bytes())
+        dest.write_bytes(source.read_bytes())
         print("installed %s" % dest)
     return 0
 

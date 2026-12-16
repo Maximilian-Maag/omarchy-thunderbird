@@ -63,6 +63,10 @@ cp "$REPO/install.sh" "$PLUGIN/install.sh"
 cp -r "$REPO/hooks" "$PLUGIN/hooks"
 mkdir -p "$PLUGIN/bin"
 cp "$REPO/bin/bindings.lua" "$REPO/bin/policies.json" "$PLUGIN/bin/"
+# The policies merge is a tool of its own: install.sh runs it unprivileged, so the tree it
+# runs from has to carry it.
+mkdir -p "$PLUGIN/tools"
+cp "$REPO/tools/merge_policies.py" "$PLUGIN/tools/"
 printf '#!/bin/bash\necho "%s/profile"\n' "$TMP" > "$PLUGIN/bin/omarchy-tb-profile"
 for s in omarchy-thunderbird-apply omarchy-tb-render-css omarchy-thunderbird-rules omarchy-thunderbird-xpi; do
   printf '#!/bin/bash\nexit 0\n' > "$PLUGIN/bin/$s"
@@ -165,6 +169,27 @@ run >/dev/null 2>&1
 check 're-installing does not add a second require line' '1' "$(grep -c 'hypr.thunderbird-bindings' "$HYPR_MAIN")"
 check 're-installing does not add a second autostart entry' '1' "$(grep -c 'launch_on_start("thunderbird")' "$AUTOSTART")"
 
+# ── the commands live on the user's PATH, not in root-owned PATH space ───────
+# The overrides above are test-only; the default the installer uses in production has to be a
+# directory the user owns, because a link in /usr/local/bin is a command their checkout can
+# rewrite afterwards.
+check 'the production default puts the backends on the user'"'"'s PATH' '1' \
+  "$(grep -c 'OMARCHY_TB_BIN_DIR "\$HOME/.local/bin"' "$REPO/install.sh")"
+
+# A system-wide link an earlier release placed is removed by an install, and only while it
+# still points into this checkout.
+LEGACY_BIN_DIR="$TMP/legacy-bin"
+mkdir -p "$LEGACY_BIN_DIR"
+export OMARCHY_TB_LEGACY_BIN_DIR="$LEGACY_BIN_DIR"
+cp "$REPO/bin/omarchy-thunderbird-unread" "$PLUGIN/bin/"
+ln -sf "$PLUGIN/bin/omarchy-thunderbird-unread" "$LEGACY_BIN_DIR/omarchy-thunderbird-unread"
+printf '#!/bin/bash\n' > "$LEGACY_BIN_DIR/omarchy-thunderbird-calendar"
+run >/dev/null 2>&1
+check_gone 'the system-wide link an earlier release left is removed' \
+  "$LEGACY_BIN_DIR/omarchy-thunderbird-unread"
+check_alive 'a foreign file in that directory is not' \
+  "$LEGACY_BIN_DIR/omarchy-thunderbird-calendar"
+
 # ── uninstall ─────────────────────────────────────────────────────────────────
 out="$(run --uninstall 2>&1)"; code=$?
 check 'uninstalling succeeds' '0' "$code"
@@ -195,6 +220,7 @@ check 'a second round trip leaves the user mimeapps.list byte-identical' "$MIME_
 # ── a file that is not ours survives ──────────────────────────────────────────
 # A policies.json that differs from the shipped one is not removed.
 mkdir -p "$(dirname "$POLICIES_FILE")"; printf '{ "policies": { "SomebodyElse": true } }\n' > "$POLICIES_FILE"
+POLICIES_FOREIGN="$(sha "$POLICIES_FILE")"
 # A real file (not our symlink) at a backend path is not removed.
 printf '#!/bin/bash\n' > "$TB_BIN_DIR/omarchy-thunderbird-calendar"
 # A bindings fragment without our first line is not removed.
@@ -203,10 +229,33 @@ printf -- '-- somebody else\nhl.bind("X", ...)\n' > "$XDG_CONFIG_HOME/hypr/thund
 printf 'someone else hook\n' > "$XDG_CONFIG_HOME/omarchy/hooks/theme-set.d/thunderbird-theme-set"
 out="$(run --uninstall 2>&1)"
 check_alive 'a policies.json that is not ours survives' "$POLICIES_FILE"
+check 'and it is byte-identical: nothing of ours was in it to take back' "$POLICIES_FOREIGN" "$(sha "$POLICIES_FILE")"
 check_alive 'a foreign file at a backend path survives' "$TB_BIN_DIR/omarchy-thunderbird-calendar"
 check_alive 'a foreign bindings fragment survives' "$XDG_CONFIG_HOME/hypr/thunderbird-bindings.lua"
 check_alive 'a foreign theme-set hook survives' "$XDG_CONFIG_HOME/omarchy/hooks/theme-set.d/thunderbird-theme-set"
-check 'and every refusal is reported' '3' "$(printf '%s\n' "$out" | grep -c 'is not ours')"
+check 'and every refusal is reported' '3' \
+  "$(printf '%s\n' "$out" | grep -c 'is not ours\|is still ours')"
+
+# ── an administrator's policies.json is merged, never overwritten ────────────
+# The distribution file is one file that may already carry an administrator's managed
+# preferences: ours are added beside theirs, their value wins on a conflict, and their copy is
+# kept beside the file for the withdrawal to put back.
+rm -f "$POLICIES_FILE" "${POLICIES_FILE}${POLICIES_BACKUP:-.pre-omarchy-thunderbird}"
+printf '{"policies":{"DisableTelemetry":false,"Cookies":{"Allow":["https://example.org"]}}}' > "$POLICIES_FILE"
+ADMIN_BEFORE="$(sha "$POLICIES_FILE")"
+run >/dev/null 2>&1
+check 'the administrator'"'"'s own policy key survives the install' 'False' \
+  "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["policies"]["DisableTelemetry"])' "$POLICIES_FILE")"
+check 'the administrator'"'"'s value was not overridden by ours' 'https://example.org' \
+  "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["policies"]["Cookies"]["Allow"][0])' "$POLICIES_FILE")"
+check 'and our own managed preference was merged in' 'True' \
+  "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["policies"]["Preferences"]["mailnews.message_display.disable_remote_image"]["Value"])' "$POLICIES_FILE")"
+check 'the administrator'"'"'s original is kept beside the file' "$ADMIN_BEFORE" \
+  "$(sha "${POLICIES_FILE}${POLICIES_BACKUP:-.pre-omarchy-thunderbird}")"
+run --uninstall >/dev/null 2>&1
+check 'the withdrawal puts the administrator'"'"'s file back' "$ADMIN_BEFORE" "$(sha "$POLICIES_FILE")"
+check 'and our merged keys are gone from it' '0' \
+  "$(grep -c 'disable_remote_image' "$POLICIES_FILE")"
 
 # ── a mime default that is not ours is left alone ─────────────────────────────
 # Install, then point mailto somewhere else, as a desktop does when the user picks a handler.

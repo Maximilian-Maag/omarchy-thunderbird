@@ -45,6 +45,23 @@ PREF_KEY = re.compile(r'user_pref\(\s*"([^"]+)"')
 # A whole prefs.js/user.js line, capturing the key and the raw JS value (for prefs.js).
 PREF_LINE = re.compile(r'^\s*user_pref\(\s*"([^"]+)"\s*,\s*(.*?)\s*\);\s*$')
 
+# Keys this plugin used to set and no longer does. `xpinstall.signatures.required=false` let an
+# unsigned guard extension load from the profile, which weakens add-on signature checks for the
+# whole profile; the extension now ships signed or not at all, so the pref is dropped from the
+# base file and stripped from a profile that still carries it.
+RETIRED_PREFS = frozenset({"xpinstall.signatures.required"})
+
+
+def drop_retired(text: str) -> str:
+    """`text` without the pref lines this plugin has retired."""
+    kept = []
+    for line in text.splitlines():
+        match = PREF_KEY.search(line)
+        if match and match.group(1) in RETIRED_PREFS:
+            continue
+        kept.append(line)
+    return "\n".join(kept)
+
 
 class ThunderbirdRunning(Exception):
     """Chat accounts were declared but Thunderbird is up, so prefs.js cannot be written."""
@@ -306,6 +323,10 @@ def build_userjs(base_text: str, config_prefs, existing_text: str = "") -> str:
     user.js are avoided entirely rather than relying on last-write-wins.
     """
     override_keys = set(config_prefs)
+    # A retired pref is stripped before anything is merged, so it is neither kept from the base
+    # file nor preserved as a foreign pref of the profile that already has it.
+    base_text = drop_retired(base_text)
+    existing_text = drop_retired(existing_text)
     managed = override_keys | keys_in(base_text)
 
     base_kept = "\n".join(_drop_managed(base_text, override_keys)).rstrip("\n")

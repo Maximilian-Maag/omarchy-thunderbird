@@ -433,5 +433,32 @@ class ShippedConfigCase(unittest.TestCase):
             self.assertNotIn(key, defaults, "%s collides with a TB default pref" % key)
 
 
+class RetiredPrefCase(unittest.TestCase):
+    """A pref the plugin stopped setting is removed from a profile, not preserved as foreign.
+
+    `xpinstall.signatures.required=false` switched add-on signature checking off profile-wide
+    so an unsigned guard extension would load. It is retired: a re-apply has to take it out of
+    an existing user.js, not carry it over as "a pref the user had".
+    """
+
+    def test_the_shipped_base_no_longer_sets_it(self):
+        text = (REPO / "profile/user.js").read_text()
+        self.assertNotIn("xpinstall.signatures.required", text)
+
+    def test_a_profile_that_carries_it_loses_it(self):
+        base = (REPO / "profile/user.js").read_text()
+        existing = 'user_pref("xpinstall.signatures.required", false);\n' \
+                   'user_pref("mail.somebody.elses.pref", true);\n'
+        built = apply.build_userjs(base, {}, existing)
+        self.assertNotIn("xpinstall.signatures.required", built)
+        self.assertIn("mail.somebody.elses.pref", built)
+
+    def test_the_retirement_is_by_key_not_by_value(self):
+        """A profile with the pref set to true (hardened) also loses it: we do not own it."""
+        base = "user_pref(\"mail.x\", 1);\n"
+        existing = 'user_pref("xpinstall.signatures.required", true);\n'
+        self.assertNotIn("xpinstall", apply.build_userjs(base, {}, existing))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -201,8 +201,10 @@ class InstallCase(unittest.TestCase):
                 "[Profile0]\nName=default\nPath=abc.default-release\nDefault=1\nIsRelative=1\n")
             out = root / "guard.xpi"
             env = dict(os.environ, XDG_CONFIG_HOME=str(root))
+            # The profile discovery is what this case covers; the signature gate is held by
+            # SignedInstallCase, so the unsigned build is requested explicitly here.
             result = subprocess.run(
-                [sys.executable, str(XPI_PATH), "--install", "--out", str(out)],
+                [sys.executable, str(XPI_PATH), "--install", "--allow-unsigned", "--out", str(out)],
                 env=env, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             dest = profile / "extensions" / ("%s.xpi" % GECKO_ID)
@@ -232,6 +234,76 @@ class ResolveProfileCase(unittest.TestCase):
     def test_empty_stdout_yields_none(self):
         with self.fake_run(0, "  \n"):
             self.assertIsNone(xpi.resolve_profile(None))
+
+
+class SignedInstallCase(unittest.TestCase):
+    """The install path loads a signed xpi, or nothing at all.
+
+    `xpinstall.signatures.required=false` used to be written into the profile so an unsigned
+    build would load, which weakens add-on checking for the whole profile — the marketplace
+    review of the listing asked for the supported signed path instead. These tests hold the
+    install path to that: a signed archive is checked for the signature entries, an unsigned
+    archive is refused unless the operator asks for it explicitly, and nothing here writes a
+    preference.
+    """
+
+    def setUp(self):
+        self.work = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.work, ignore_errors=True))
+        self.profile = self.work / "profile"
+        (self.profile / "extensions").mkdir(parents=True)
+
+    def archive(self, name, signed):
+        path = self.work / name
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr("manifest.json", json.dumps(xpi.load_manifest(EXT)))
+            if signed:
+                archive.writestr("META-INF/mozilla.rsa", b"\x00signature")
+                archive.writestr("META-INF/mozilla.sf", b"Signature-Version: 1.0\n")
+        return path
+
+    def run_install(self, *argv):
+        return xpi.main(["--install", "--profile", str(self.profile), *argv])
+
+    def installed(self):
+        return (self.profile / "extensions" / ("%s.xpi" % GECKO_ID)).exists()
+
+    def test_a_signed_archive_is_recognised(self):
+        self.assertTrue(xpi.is_signed(self.archive("signed.xpi", signed=True)))
+
+    def test_an_unsigned_archive_is_not(self):
+        self.assertFalse(xpi.is_signed(self.archive("plain.xpi", signed=False)))
+
+    def test_a_file_that_is_not_an_archive_is_not_signed(self):
+        broken = self.work / "broken.xpi"
+        broken.write_bytes(b"not a zip")
+        self.assertFalse(xpi.is_signed(broken))
+
+    def test_a_signed_archive_is_installed_byte_for_byte(self):
+        signed = self.archive("signed.xpi", signed=True)
+        self.assertEqual(self.run_install("--signed-xpi", str(signed)), 0)
+        dest = self.profile / "extensions" / ("%s.xpi" % GECKO_ID)
+        self.assertEqual(dest.read_bytes(), signed.read_bytes())
+
+    def test_an_archive_without_a_signature_is_refused(self):
+        unsigned = self.archive("plain.xpi", signed=False)
+        self.assertNotEqual(self.run_install("--signed-xpi", str(unsigned)), 0)
+        self.assertFalse(self.installed())
+
+    def test_a_missing_signed_archive_is_refused(self):
+        self.assertNotEqual(self.run_install("--signed-xpi", str(self.work / "nope.xpi")), 0)
+        self.assertFalse(self.installed())
+
+    def test_plain_install_is_refused(self):
+        """`--install` alone used to build and sideload; it must ask for a signature now."""
+        self.assertNotEqual(self.run_install("--out", str(self.work / "guard.xpi")), 0)
+        self.assertFalse(self.installed())
+
+    def test_allow_unsigned_installs_but_writes_no_preference(self):
+        self.assertEqual(self.run_install("--allow-unsigned", "--out", str(self.work / "g.xpi")), 0)
+        self.assertTrue(self.installed())
+        prefs = self.profile / "user.js"
+        self.assertFalse(prefs.exists() and "xpinstall" in prefs.read_text())
 
 
 if __name__ == "__main__":
