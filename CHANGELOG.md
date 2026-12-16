@@ -12,6 +12,21 @@ All notable changes to omarchy-thunderbird are documented here.
 - `preview.png`, the card image the marketplace requires for a new submission.
 
 ### Security
+- **The withdrawal removes only entries this installer inserted.** Matching a value is not
+  proof of ownership: an administrator may have set `DisableTelemetry: true` before the plugin
+  was ever installed, and the withdrawal would have deleted their entry. The merge now reports
+  the entries it inserted (`merge_policies.py --json`), the install records that list beside the
+  file (`policies.json.omarchy-thunderbird`, root-owned, unioned across installs), and
+  `--uninstall` removes only those entries, only while their value is still the one the plugin
+  wrote. Without a record nothing is withdrawn, with a warning. The backup of an administrator's
+  original is now made only before the first merge — a re-install no longer copies our own work
+  over it.
+- **The retired signature override is reset in `prefs.js`, not only in `user.js`.** `user.js` is
+  the *source* of a preference and Thunderbird persists the value into `prefs.js` when it runs,
+  so a profile installed by an earlier release kept `xpinstall.signatures.required=false` — and
+  the extension kept loading — after the line left `user.js`. `omarchy-thunderbird-apply` now
+  removes the persisted entry as well (restoring Thunderbird's default), refuses to write under
+  a running instance that would put its in-memory value back, and reports the refusal.
 - **The installer merges `policies.json` instead of replacing it.** The file under
   `/usr/lib/thunderbird/distribution/` is Thunderbird's single managed-policy file and may
   already belong to an administrator, and the installer copied the plugin's over it: their

@@ -284,6 +284,37 @@ def provision_accounts(profile: pathlib.Path, accounts):
     return len(accounts)
 
 
+def reset_retired_prefs(profile: pathlib.Path) -> int:
+    """Take a retired preference out of the profile's prefs.js, and report how many went.
+
+    ``user.js`` is only the *source* of a pref: Thunderbird persists the value into
+    ``prefs.js`` as soon as it runs, and dropping the line from user.js alone leaves the
+    persisted value — with signature checking off — in place for a profile that was installed
+    by an earlier release. Removing the line restores Thunderbird's own default.
+
+    Refuses to write while Thunderbird is running for the same reason the account registration
+    does: the running instance owns prefs.js and would put its in-memory value back on exit.
+    """
+    prefs_path = profile / "prefs.js"
+    if not prefs_path.is_file():
+        return 0
+    text = prefs_path.read_text(errors="replace")
+    kept = drop_retired(text)
+    if not kept.endswith("\n"):
+        kept += "\n"
+    if kept == text:
+        return 0
+    if thunderbird_running():
+        raise ThunderbirdRunning(
+            "Thunderbird is running; close it so the retired signature preference can be "
+            "removed from prefs.js (it would put its own value back on exit)")
+    write_atomic(prefs_path, kept)
+    return sum(
+        1 for line in text.splitlines()
+        if (match := PREF_KEY.search(line)) and match.group(1) in RETIRED_PREFS
+    )
+
+
 def literal(value) -> str:
     """A value rendered as a JS literal for user_pref()."""
     if isinstance(value, bool):
@@ -412,6 +443,10 @@ def main(argv=None) -> int:
         return 0
 
     write_atomic(target, rendered)
+    try:
+        reset_retired_prefs(profile)
+    except ThunderbirdRunning as exc:
+        print("omarchy-thunderbird-apply: %s" % exc, file=sys.stderr)
     try:
         provisioned = provision_accounts(profile, accounts)
     except ThunderbirdRunning as exc:

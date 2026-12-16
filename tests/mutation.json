@@ -218,29 +218,19 @@
    ],
    "equivalent": [
     {
-     "line": 44,
+     "line": 61,
      "kind": "or->and",
-     "reason": "`not isinstance(existing, dict) or not isinstance(ours, dict)` guards the top-level call and the recursive ones. The recursion only happens on line 54/71, which require both sides to be dicts, so the branch is reachable only when the shipped `policies` key is not an object \u2014 a shape the repository's own policy check rejects. With `and`, valid input never reaches it either: same result."
-    },
-    {
-     "line": 46,
-     "kind": "ne->eq",
-     "reason": "The body of the unreachable-in-practice branch on line 44 (see above): whether it records a conflict for a malformed input nobody ships is not observable."
-    },
-    {
-     "line": 54,
-     "kind": "and->or",
-     "reason": "Only reachable when exactly one of the two values is an object. With `or` the merge recurses into the scalar, hits the non-dict guard and records the conflict against the parent key instead of the child: the administrator's value is kept either way, and only the path named in the warning loses a level."
+     "reason": "`not isinstance(existing, dict) or not isinstance(ours, dict)` is only reached with two objects: the call site passes two objects, and every recursive call (line 72) requires both sides to be objects. Only a malformed `policies` value in the shipped file could reach it, which the repository's policy check rejects."
     },
     {
      "line": 63,
-     "kind": "or->and",
-     "reason": "The withdrawal's mirror of line 44: only a non-object `policies` value reaches it, and with `and` valid input takes the same path."
+     "kind": "ne->eq",
+     "reason": "The body of that unreachable branch: whether it would record a conflict for an input nobody ships is not observable."
     },
     {
-     "line": 71,
+     "line": 72,
      "kind": "and->or",
-     "reason": "Only reachable when one side is an object and the other is not. With `or` it recurses into the scalar, which returns the object unchanged (line 63), so the entry is kept exactly as the unmutated `and` keeps it."
+     "reason": "With `or`, a mixed object/scalar pair recurses into the scalar, hits the non-object guard and records the conflict against the parent key instead of the child. The administrator's value is kept either way; only the path named in the stderr warning loses a level."
     }
    ]
   }

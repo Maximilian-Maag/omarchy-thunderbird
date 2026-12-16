@@ -460,5 +460,66 @@ class RetiredPrefCase(unittest.TestCase):
         self.assertNotIn("xpinstall", apply.build_userjs(base, {}, existing))
 
 
+class RetiredPrefMigrationCase(unittest.TestCase):
+    """The upgrade path: Thunderbird persists the pref, so dropping it from user.js is not enough.
+
+    A profile installed by an earlier release has `xpinstall.signatures.required=false` in
+    prefs.js as well — user.js is only the source of the value. The reset removes the persisted
+    line, restores Thunderbird's own default, and refuses to write under a running instance that
+    would put its in-memory value back.
+    """
+
+    def setUp(self):
+        # The suite runs on a desktop where Thunderbird may well be up; the running-instance
+        # behaviour has a case of its own.
+        patcher = mock.patch.object(apply, "thunderbird_running", return_value=False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def profile_with(self, prefs_js: str) -> pathlib.Path:
+        tmp = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+        (tmp / "prefs.js").write_text(prefs_js)
+        return tmp
+
+    def test_the_persisted_override_is_removed(self):
+        profile = self.profile_with(
+            'user_pref("xpinstall.signatures.required", false);\n'
+            'user_pref("mail.server.server1.hostname", "imap.example.org");\n')
+        self.assertEqual(apply.reset_retired_prefs(profile), 1)
+        text = (profile / "prefs.js").read_text()
+        self.assertNotIn("xpinstall.signatures.required", text)
+        self.assertIn("mail.server.server1.hostname", text)
+
+    def test_a_profile_without_it_is_untouched(self):
+        body = 'user_pref("mail.server.server1.hostname", "imap.example.org");\n'
+        profile = self.profile_with(body)
+        self.assertEqual(apply.reset_retired_prefs(profile), 0)
+        self.assertEqual((profile / "prefs.js").read_text(), body)
+
+    def test_the_cleanup_is_not_written_while_thunderbird_runs(self):
+        body = 'user_pref("xpinstall.signatures.required", false);\n'
+        profile = self.profile_with(body)
+        with mock.patch.object(apply, "thunderbird_running", return_value=True):
+            with self.assertRaises(apply.ThunderbirdRunning):
+                apply.reset_retired_prefs(profile)
+        self.assertEqual((profile / "prefs.js").read_text(), body)
+
+    def test_no_prefs_js_is_not_an_error(self):
+        tmp = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
+        self.assertEqual(apply.reset_retired_prefs(tmp), 0)
+
+    def test_an_upgrade_cleans_both_files(self):
+        """user.js and prefs.js both carry the old pref, as an upgraded profile does."""
+        profile = self.profile_with('user_pref("xpinstall.signatures.required", false);\n')
+        (profile / "user.js").write_text('user_pref("xpinstall.signatures.required", false);\n')
+        apply.reset_retired_prefs(profile)
+        built = apply.build_userjs((REPO / "profile/user.js").read_text(), {},
+                                   (profile / "user.js").read_text())
+        self.assertNotIn("xpinstall.signatures.required", built)
+        self.assertNotIn("xpinstall.signatures.required", (profile / "prefs.js").read_text())
+
+
 if __name__ == "__main__":
     unittest.main()
