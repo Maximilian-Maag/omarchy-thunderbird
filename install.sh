@@ -47,7 +47,12 @@ TB_TEST_ROOT="${OMARCHY_TB_TEST_ROOT:-}"
 tb_path() {  # tb_path <override variable name> <fixed production path>
   if [[ -n $TB_TEST_ROOT ]]; then printf '%s' "${!1:-$2}"; else printf '%s' "$2"; fi
 }
-TB_BIN_DIR="$(tb_path OMARCHY_TB_BIN_DIR /usr/local/bin)"
+TB_BIN_DIR="$(tb_path OMARCHY_TB_BIN_DIR "$HOME/.local/bin")"
+# Releases before 1.11 linked the backends into /usr/local/bin: root-owned PATH space a user
+# should not be told to fill with links into their own checkout, and a link there is a command
+# that the checkout can change afterwards. They live on the user's PATH now; an install removes
+# the system link an earlier release left behind.
+LEGACY_TB_BIN_DIR="$(tb_path OMARCHY_TB_LEGACY_BIN_DIR /usr/local/bin)"
 POLICIES_FILE="$(tb_path OMARCHY_TB_POLICIES_FILE /usr/lib/thunderbird/distribution/policies.json)"
 ETC_XDG_MIMEAPPS="$(tb_path OMARCHY_TB_ETC_XDG_MIMEAPPS /etc/xdg/mimeapps.list)"
 SYS_APPS_MIMEAPPS="$(tb_path OMARCHY_TB_SYS_MIMEAPPS /usr/share/applications/mimeapps.list)"
@@ -70,6 +75,107 @@ as_root() {  # run a command that writes a root-owned location
   elif command -v sudo >/dev/null 2>&1; then sudo "$@"
   else pkexec "$@"
   fi
+}
+
+# A destination under $HOME belongs to the user and has to stay theirs: creating it as root
+# would leave a root-owned directory in the home directory, which the user then cannot tidy.
+in_user_path() { case $1 in "$HOME"/*) return 0 ;; *) return 1 ;; esac; }
+
+put_link() {  # put_link <target> <link>
+  local target=$1 link=$2 dir
+  dir=$(dirname "$link")
+  if in_user_path "$link"; then
+    mkdir -p "$dir"
+    ln -sf "$target" "$link"
+  else
+    as_root mkdir -p "$dir"
+    as_root ln -sf "$target" "$link"
+  fi
+}
+
+# ── the system-wide managed preferences ──────────────────────────────────────
+# A distribution policies.json is one file and may already be the administrator's, so the
+# plugin's entries are merged into it rather than written over it: an administrator's value
+# wins on a conflict, ours are added where nothing is in the way, and the removal path takes
+# back only the entries whose value is still the one we wrote. The merge runs here,
+# unprivileged, and reaches root through a pipe — nothing in this checkout runs as root.
+POLICIES_MERGE="$PLUGIN_DIR/tools/merge_policies.py"
+POLICIES_BACKUP_SUFFIX=".pre-omarchy-thunderbird"
+
+policies_render() {  # stdin: the current file; stdout: the merged or withdrawn file
+  local -a mode=()
+  [[ ${1:-} == --remove ]] && mode=(--remove)
+  python3 "$POLICIES_MERGE" "${mode[@]}" --ours "$PLUGIN_DIR/bin/policies.json" \
+    --path "$POLICIES_FILE"
+}
+
+# Does the JSON on stdin say the same thing as the file given? Formatting does not count.
+policies_matches() {  # policies_matches <file>
+  python3 -c 'import json,sys
+try:
+    same = json.load(sys.stdin) == json.load(open(sys.argv[1]))
+except ValueError:
+    same = False
+sys.exit(0 if same else 1)' "$1"
+}
+
+install_policies() {
+  local current="" merged
+  [[ -r $POLICIES_FILE ]] && current=$(cat "$POLICIES_FILE")
+  if ! merged=$(printf '%s' "$current" | policies_render); then
+    warn "$POLICIES_FILE is not readable as JSON — left alone."
+    return 1
+  fi
+  if [[ $merged == "$current" ]]; then
+    echo "  $POLICIES_FILE already carries the plugin's managed preferences."
+    return 0
+  fi
+  # The administrator's copy is kept once, beside the file, before the first merge.
+  if [[ -f $POLICIES_FILE && ! -f "$POLICIES_FILE$POLICIES_BACKUP_SUFFIX" ]]; then
+    as_root cp "$POLICIES_FILE" "$POLICIES_FILE$POLICIES_BACKUP_SUFFIX"
+  fi
+  as_root mkdir -p "$(dirname "$POLICIES_FILE")"
+  printf '%s\n' "$merged" | as_root tee "$POLICIES_FILE" >/dev/null
+  echo "  Merged the plugin's managed preferences into $POLICIES_FILE."
+}
+
+remove_policies() {
+  local current merged backup
+  backup="$POLICIES_FILE$POLICIES_BACKUP_SUFFIX"
+  [[ -e $POLICIES_FILE ]] || return 0
+  current=$(cat "$POLICIES_FILE" 2>/dev/null) || {
+    warn "$POLICIES_FILE is not readable — left alone."
+    return 0
+  }
+  merged=$(printf '%s' "$current" | policies_render --remove) || {
+    warn "$POLICIES_FILE is not readable as JSON — left alone."
+    return 0
+  }
+  if [[ $merged == '{}' ]]; then
+    # Nothing but our entries was in it: restore the administrator's copy when we displaced
+    # one (and keep it — it is their only copy), otherwise drop the file we created.
+    if [[ -f $backup ]]; then
+      as_root cp "$backup" "$POLICIES_FILE" &&
+        say "restored $POLICIES_FILE from its backup (kept)"
+    else
+      as_root rm -f "$POLICIES_FILE" && say "removed $POLICIES_FILE"
+    fi
+    return 0
+  fi
+  # A merge changes the file's formatting even when the administrator's content comes back
+  # byte for byte, so when the withdrawal reproduces their original, restore that original.
+  if [[ -f $backup ]] && printf '%s' "$merged" | policies_matches "$backup"; then
+    as_root cp "$backup" "$POLICIES_FILE" &&
+      say "restored $POLICIES_FILE from its backup (kept)"
+    return 0
+  fi
+  # Nothing of ours left to withdraw: leave the file exactly as it is, formatting included.
+  if printf '%s' "$merged" | policies_matches "$POLICIES_FILE"; then
+    warn "no managed preference in $POLICIES_FILE is still ours — left alone."
+    return 0
+  fi
+  printf '%s\n' "$merged" | as_root tee "$POLICIES_FILE" >/dev/null
+  say "withdrew the plugin's managed preferences from $POLICIES_FILE"
 }
 
 # ── the system-wide mail defaults ─────────────────────────────────────────────
@@ -226,10 +332,13 @@ remove_mime_lines() {  # remove_mime_lines <file> <root:yes|no>
 uninstall() {
   echo "omarchy-thunderbird: uninstalling from $PLUGIN_DIR"
 
-  # 1. The widget backends on PATH.
+  # 1. The widget backends on PATH, and the system-wide link an earlier release placed there.
   local backend
   for backend in "${BACKENDS[@]}"; do
     unlink_ours "$TB_BIN_DIR/$backend" "$PLUGIN_DIR/bin/$backend"
+    if [[ $LEGACY_TB_BIN_DIR != "$TB_BIN_DIR" ]]; then
+      unlink_ours "$LEGACY_TB_BIN_DIR/$backend" "$PLUGIN_DIR/bin/$backend"
+    fi
   done
 
   # 2. The theme-set hook (only if it is still the copy we installed).
@@ -242,16 +351,9 @@ uninstall() {
     fi
   fi
 
-  # 3. The system policies.json, only when it is still byte-for-byte the one we ship (JSON has
-  #    no comment syntax, so identity to our source is the ownership mark).
-  if [[ -f $POLICIES_FILE ]]; then
-    if cmp -s "$PLUGIN_DIR/bin/policies.json" "$POLICIES_FILE"; then
-      as_root rm -f "$POLICIES_FILE"
-      say "removed $POLICIES_FILE"
-    else
-      warn "$POLICIES_FILE is not ours — left alone."
-    fi
-  fi
+  # 3. The system policies.json: withdraw only the entries whose value is still the one this
+  #    plugin merged in, so everything an administrator added or changed beside them survives.
+  remove_policies
 
   # 4. The keybindings: the fragment, the require block, and the two autostart blocks.
   if [[ -f $HYPR_FRAGMENT ]]; then
@@ -407,29 +509,48 @@ if [[ -n "$PROFILE" ]]; then
 UCJS
 fi
 
-# ── 4b. Install the widget backends on PATH (unread + calendar + watcher) ─────
+# ── 4b. Put the widget backends on the user's PATH (unread + calendar + watcher) ─
 for backend in "${BACKENDS[@]}"; do
   BIN_SRC="$PLUGIN_DIR/bin/$backend"
   BIN_DEST="$TB_BIN_DIR/$backend"
+  # The system-wide link an earlier release placed, removed while it still points into this
+  # checkout: anything else in that directory belongs to the administrator.
+  LEGACY_LINK="$LEGACY_TB_BIN_DIR/$backend"
+  if [[ $LEGACY_TB_BIN_DIR != "$TB_BIN_DIR" && -L $LEGACY_LINK ]] &&
+    [[ "$(readlink -f "$LEGACY_LINK")" == "$(readlink -f "$BIN_SRC")" ]]; then
+    as_root rm -f "$LEGACY_LINK" && echo "  Removed the system-wide link for $backend."
+  fi
   if [[ -L "$BIN_DEST" ]] && [[ "$(readlink -f "$BIN_DEST")" == "$(readlink -f "$BIN_SRC")" ]]; then
     echo "  $backend already on PATH."
   else
-    as_root ln -sf "$BIN_SRC" "$BIN_DEST" && echo "  Installed $backend to $BIN_DEST."
+    put_link "$BIN_SRC" "$BIN_DEST" && echo "  Installed $backend to $BIN_DEST."
   fi
 done
 
-# ── 4c. Build and install the guard extension (unsigned, loads from the profile) ─
+# ── 4c. Guard extension: only a signed build is installed ─────────────────────
+# Thunderbird loads an add-on from the profile only when it is signed. This plugin does not
+# switch signature enforcement off to make its own build load — the pref that did that
+# (`xpinstall.signatures.required`) is gone from the profile and from the prefs this script
+# applies. Sign the build through addons.mozilla.org's unlisted channel, then point the
+# installer at the signed file; everything else works without the extension.
+SIGNED_XPI="${OMARCHY_TB_SIGNED_XPI:-$PLUGIN_DIR/build/omarchy-thunderbird-guard-signed.xpi}"
 if [[ -n "$PROFILE" ]]; then
-  "$PLUGIN_DIR/bin/omarchy-thunderbird-rules" --validate
-  "$PLUGIN_DIR/bin/omarchy-thunderbird-xpi" --install --profile "$PROFILE" \
-    --out "$PLUGIN_DIR/build/omarchy-thunderbird-guard.xpi" >/dev/null
-  echo "  Installed guard extension (scam/link warnings + auto-sort)."
+  if [[ -f $SIGNED_XPI ]]; then
+    "$PLUGIN_DIR/bin/omarchy-thunderbird-rules" --validate
+    "$PLUGIN_DIR/bin/omarchy-thunderbird-xpi" --install --signed-xpi "$SIGNED_XPI" \
+      --profile "$PROFILE" >/dev/null
+    echo "  Installed the signed guard extension."
+  else
+    echo "  Guard extension not installed: only a signed xpi loads, and none is present."
+    echo "    Sign the build at https://addons.mozilla.org/developers/ (unlisted channel), then"
+    echo "    re-run with OMARCHY_TB_SIGNED_XPI=/path/to/signed.xpi. The rest works without it."
+  fi
 fi
 
-# ── 5. Install policies.json for system-wide managed preferences ──────────────
-as_root mkdir -p "$(dirname "$POLICIES_FILE")"
-as_root cp "$PLUGIN_DIR/bin/policies.json" "$POLICIES_FILE"
-echo "  Installed $POLICIES_FILE."
+# ── 5. Merge the managed preferences into the system policies.json ────────────
+# A policies.json that cannot be read as JSON is the administrator's problem to fix, not a
+# reason to leave the rest of the install half-done.
+install_policies || warn "the system policies.json was left alone."
 
 # ── 6. Install theme-set hook ─────────────────────────────────────────────────
 chmod +x "$PLUGIN_DIR/hooks/thunderbird-theme-set"

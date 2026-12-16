@@ -8,6 +8,28 @@ All notable changes to omarchy-thunderbird are documented here.
 - `preview.png`, the card image the marketplace requires for a new submission.
 
 ### Security
+- **The installer merges `policies.json` instead of replacing it.** The file under
+  `/usr/lib/thunderbird/distribution/` is Thunderbird's single managed-policy file and may
+  already belong to an administrator, and the installer copied the plugin's over it: their
+  managed preferences vanished on the next update, with no way back. The plugin's entries are
+  now merged in (`tools/merge_policies.py`): a key that is already set to a different value is
+  kept and reported, the administrator's original is kept beside the file as a
+  `.pre-omarchy-thunderbird` copy, and `--uninstall` withdraws only the entries whose value is
+  still the one the plugin wrote — restoring that copy when the withdrawal reproduces it.
+- **The guard extension is installed only from a signed build.** `user.js` used to set
+  `xpinstall.signatures.required=false` so a self-built, unsigned extension would load, which
+  turns add-on signature checking off for the whole profile — a bigger hole than the extension
+  closes. The pref is retired (and stripped from a profile that still has it, by
+  `omarchy-thunderbird-apply`), and `omarchy-thunderbird-xpi --install` now refuses anything but
+  a signed xpi (`--signed-xpi`, signature entries verified) or an explicit `--allow-unsigned`
+  request that writes no preference at all. Sign the build through addons.mozilla.org's
+  unlisted channel; without it the extension is skipped and the rest of the plugin works.
+- **The widget backends are linked onto the user's own `PATH`.** They went into
+  `/usr/local/bin` as symlinks into the plugin checkout: root-owned PATH space filled with
+  commands that the checkout — and so the user's own process — can rewrite afterwards. They now
+  live in `~/.local/bin`, and an install removes the system-wide link an earlier release left
+  behind (only while it still points into the checkout).
+
 - **The destinations of the privileged writes no longer come from the environment.** The
   `OMARCHY_TB_*` path overrides exist so the suites can drive the same code against a throwaway
   tree, but they were read unconditionally: a same-user process that exported one and waited for

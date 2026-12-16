@@ -18,7 +18,7 @@
 | **Identity defaults** | No signature on replies, no OpenPGP reminder, system GnuPG allowed as OpenPGP backend, no start page |
 | **System default** | Registers Thunderbird for mailto, message/rfc822, calendar, vCard at user, `/etc/xdg/`, and Omarchy system level |
 | **Sane UI defaults** | Wide layout, threaded view, date-descending sort |
-| **Policies** | `policies.json` installed to `/usr/lib/thunderbird/distribution/` for system-wide managed prefs |
+| **Policies** | The plugin's managed prefs are **merged** into `/usr/lib/thunderbird/distribution/policies.json`; an administrator's keys and values are kept |
 | **Autostart + workspace** | Starts at login and opens on workspace 4 (silent — does not steal focus) |
 
 ## Plugin
@@ -29,7 +29,7 @@
 | Kind | `bar-widget` — entry point `shell/BarWidget.qml` (the unread count) |
 | Licence | MIT |
 | Requires | Omarchy with `omarchy-shell`; `thunderbird` (installed by `install.sh`) |
-| Elevates | `install.sh` needs sudo for the `/usr/local/bin` links, `policies.json` and the system-wide mail registrations. Each elevated step is a fixed-argv call from `install.sh`; no script in this checkout is ever run as root |
+| Elevates | `install.sh` needs sudo for the system-wide mail registrations only. The widget backends are linked onto the user's own `PATH` (`~/.local/bin`), and `policies.json` is merged in place. Each elevated step is a fixed-argv call from `install.sh`; no script in this checkout is ever run as root |
 
 The id used to be `Maximilian-Maag.thunderbird`; the marketplace requires lowercase
 community ids, so it changed before the listing existed. Re-running `install.sh` moves
@@ -60,18 +60,22 @@ The install script:
 2. Finds or creates the default profile
 3. Applies `user.js` preferences (merged non-destructively)
 4. Renders `userChrome.css` + `userContent.css` for the current theme
-5. Installs the unread backend (`omarchy-thunderbird-unread`) onto `PATH`
-6. Installs `policies.json` into `/usr/lib/thunderbird/distribution/`
+5. Links the widget backends (`omarchy-thunderbird-unread` and its siblings) into
+   `~/.local/bin`, on the user's own `PATH`
+6. Merges the plugin's managed prefs into `/usr/lib/thunderbird/distribution/policies.json`
+   (an existing file keeps every key and value it already has, and a copy is kept beside it)
 7. Installs the `theme-set` hook for automatic theme switching
 8. Adds Thunderbird to Hyprland autostart (opens on workspace 4)
 9. Sets Thunderbird as the default mail client (user + system levels)
 
 To reverse it, `--uninstall` removes exactly what the install added and nothing else: the
-`/usr/local/bin` symlinks, the `theme-set` hook, the bindings fragment and its `require`
-block, the autostart entries, the mail MIME registrations (user, `/etc/xdg` and
-`/usr/share/applications` — restoring the `.bak` it made and keeping it), the
-`x-email-client` link, and `policies.json` under `/usr/lib/thunderbird` (only when it is
-still the file this plugin ships). A file or mime default that is not ours is left alone.
+`~/.local/bin` links (and a `/usr/local/bin` link an earlier release left there), the
+`theme-set` hook, the bindings fragment and its `require` block, the autostart entries, the
+mail MIME registrations (user, `/etc/xdg` and `/usr/share/applications` — restoring the
+`.bak` it made and keeping it), the `x-email-client` link, and from `policies.json` the
+entries whose value is still the one this plugin merged in — an entry someone edited
+afterwards, or one that was there before, survives. A file or mime default that is not ours
+is left alone.
 
 ```bash
 bash ~/.config/omarchy/plugins/maximilian-maag.thunderbird/install.sh --uninstall
@@ -264,8 +268,23 @@ new mail; the widget's own timer is a five-minute safety net.
 
 ## Guard extension
 
-`omarchy-thunderbird-xpi --install` builds and sideloads the guard extension (into the
-profile's `extensions/`, which works because `user.js` disables signature enforcement).
+The guard extension is installed from a **signed** build only, and the plugin never switches
+add-on signature enforcement off (that pref is gone from `user.js`, and a re-apply strips it
+from a profile that still carries it). Build the xpi, sign it through addons.mozilla.org's
+unlisted channel, and point the installer at the signed file:
+
+```bash
+bin/omarchy-thunderbird-xpi --build                       # build/omarchy-thunderbird-guard.xpi
+# submit that file at https://addons.mozilla.org/developers/ (unlisted channel), download
+# the signed copy, then either
+OMARCHY_TB_SIGNED_XPI=/path/to/signed.xpi ./install.sh
+bin/omarchy-thunderbird-xpi --install --signed-xpi /path/to/signed.xpi
+```
+
+Without a signed build the extension is skipped and everything else works. `--allow-unsigned`
+installs the unsigned build for a profile whose owner has already decided to run unsigned
+add-ons; it writes no preference, so Thunderbird will only load it when that profile already
+permits it.
 It scores each displayed message with a pure heuristics engine (`extension/guard-engine.js`):
 
 - links: insecure/odd schemes, IP-literal, punycode and non-ASCII hosts, shorteners,

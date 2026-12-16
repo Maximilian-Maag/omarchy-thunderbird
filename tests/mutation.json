@@ -1,233 +1,270 @@
 {
-  "_about": [
-    "Mutation-test targets for this plugin. Each target names the file to mutate and",
-    "the test command that must notice a change (the fast module that covers it).",
-    "Run with tools/mutator.py, or as part of tools/run_tests.sh.",
-    "min_kill_rate is the floor: below it the run fails, and a target that yields no",
-    "mutants at all fails too, so a mutation pass can never be green over nothing.",
-    "Files this repository ships but cannot meaningfully mutate here are listed under",
-    "'exempt' with a reason, which the policy check enforces."
-  ],
-  "min_kill_rate": 0.85,
-  "timeout": 60,
-  "per_operator": 2,
-  "max_mutants": 120,
-  "targets": [
+ "_about": [
+  "Mutation-test targets for this plugin. Each target names the file to mutate and",
+  "the test command that must notice a change (the fast module that covers it).",
+  "Run with tools/mutator.py, or as part of tools/run_tests.sh.",
+  "min_kill_rate is the floor: below it the run fails, and a target that yields no",
+  "mutants at all fails too, so a mutation pass can never be green over nothing.",
+  "Files this repository ships but cannot meaningfully mutate here are listed under",
+  "'exempt' with a reason, which the policy check enforces."
+ ],
+ "min_kill_rate": 0.85,
+ "timeout": 60,
+ "per_operator": 2,
+ "max_mutants": 120,
+ "targets": [
+  {
+   "path": "profile/user.js",
+   "lang": "javascript",
+   "tests": [
+    "node",
+    "--test",
+    "tests/js/prefs.test.js"
+   ]
+  },
+  {
+   "path": "hooks/thunderbird-theme-set",
+   "lang": "shell",
+   "tests": [
+    "bash",
+    "tests/shell/test_theme_set.sh"
+   ],
+   "equivalent": [
     {
-      "path": "profile/user.js",
-      "lang": "javascript",
-      "tests": [
-        "node",
-        "--test",
-        "tests/js/prefs.test.js"
-      ]
-    },
-    {
-      "path": "hooks/thunderbird-theme-set",
-      "lang": "shell",
-      "tests": [
-        "bash",
-        "tests/shell/test_theme_set.sh"
-      ],
-      "equivalent": [
-        {
-          "line": 45,
-          "kind": "or->and",
-          "reason": "PROFILE=$(...) || true -> && true: when the profile finder fails the substitution is the non-final operand of an && list, so bash suppresses set -e exactly as it does for ||; both forms leave PROFILE empty and fall through to the same guard. Not observable."
-        }
-      ]
-    },
-    {
-      "path": "bin/omarchy-tb-render-css",
-      "lang": "python",
-      "tests": [
-        "python3",
-        "-m",
-        "unittest",
-        "tests.test_unit_render_css"
-      ]
-    },
-    {
-      "path": "bin/omarchy-tb-profile",
-      "lang": "python",
-      "tests": [
-        "python3",
-        "-m",
-        "unittest",
-        "tests.test_unit_profile"
-      ]
-    },
-    {
-      "path": "bin/omarchy-thunderbird-reload",
-      "lang": "shell",
-      "tests": [
-        "bash",
-        "tests/shell/test_reload.sh"
-      ],
-      "equivalent": [
-        {
-          "line": 17,
-          "kind": "or->and",
-          "reason": "PROFILE=$(...) || true -> && true: the failing substitution is the non-final operand of an && list, so set -e is suppressed exactly as for ||; both forms continue with an empty PROFILE and hit the same guard, and the diagnostic is printed in both."
-        }
-      ]
-    },
-    {
-      "path": "bin/omarchy-thunderbird-unread",
-      "lang": "python",
-      "tests": [
-        "python3",
-        "-m",
-        "unittest",
-        "tests.test_unit_unread"
-      ]
-    },
-    {
-      "path": "bin/omarchy-thunderbird-apply",
-      "lang": "python",
-      "tests": [
-        "python3",
-        "-m",
-        "unittest",
-        "tests.test_unit_apply"
-      ]
-    },
-    {
-      "path": "bin/omarchy-thunderbird-xpi",
-      "lang": "python",
-      "tests": [
-        "python3",
-        "-m",
-        "unittest",
-        "tests.test_unit_extension"
-      ]
-    },
-    {
-      "path": "extension/guard-engine.js",
-      "lang": "javascript",
-      "tests": [
-        "node",
-        "--test",
-        "tests/js/guard-engine.test.js"
-      ],
-      "equivalent": [
-        {
-          "line": 11,
-          "kind": "and->or",
-          "reason": "the UMD wrapper's `typeof module === \"object\" && module.exports` guard: in every environment this file runs in (node's CommonJS loader and the extension's shared background scope) both operands are true, so && and || select the same branch. Not observable."
-        },
-        {
-          "line": 38,
-          "kind": "le->lt",
-          "reason": "`parts.length <= 2` in registrable(): changing <= to < only alters the 2-label case, where both branches (join of two parts vs slice(-2) of two parts) produce the same string. Not observable."
-        },
-        {
-          "line": 124,
-          "kind": "lt->le",
-          "reason": "`href.indexOf(\"@\") < href.indexOf(host)` in the userinfo check: @ can never occur at the host's start index (a hostname contains no @), so < and <= never differ. Not observable."
-        }
-      ]
-    },
-    {
-      "path": "extension/sort-engine.js",
-      "lang": "javascript",
-      "tests": [
-        "node",
-        "--test",
-        "tests/js/sort-engine.test.js"
-      ],
-      "equivalent": [
-        {
-          "line": 11,
-          "kind": "and->or",
-          "reason": "the UMD wrapper's `typeof module === \"object\" && module.exports` guard: both operands are true in every environment this file runs in (node's CommonJS loader and the extension's shared background scope), so && and || select the same branch. Not observable."
-        }
-      ]
-    },
-    {
-      "path": "bin/omarchy-thunderbird-rules",
-      "lang": "python",
-      "tests": [
-        "python3",
-        "-m",
-        "unittest",
-        "tests.test_unit_rules"
-      ]
-    },
-    {
-      "path": "bin/omarchy-thunderbird-calendar",
-      "lang": "python",
-      "tests": [
-        "python3",
-        "-m",
-        "unittest",
-        "tests.test_unit_calendar"
-      ],
-      "equivalent": [
-        {
-          "line": 237,
-          "kind": "gt->ge",
-          "reason": "`ordinal > 0` in _monthly_byday_days selects the positive-ordinal branch; the enclosing `if ordinal == 0` already excludes zero, so > and >= pick the same branch for every reachable value. Not observable."
-        }
-      ]
-    },
-    {
-      "path": "bin/omarchy-thunderbird-chat",
-      "lang": "python",
-      "tests": [
-        "python3",
-        "-m",
-        "unittest",
-        "tests.test_unit_chat"
-      ]
-    },
-    {
-      "path": "bin/omarchy-thunderbird-watch",
-      "lang": "python",
-      "tests": [
-        "python3",
-        "-m",
-        "unittest",
-        "tests.test_unit_watch"
-      ]
-    },
-    {
-      "path": "extension/guard-banner-model.js",
-      "lang": "javascript",
-      "tests": [
-        "node",
-        "--test",
-        "tests/js/guard-banner-model.test.js"
-      ],
-      "equivalent": [
-        {
-          "line": 6,
-          "kind": "and->or",
-          "reason": "the UMD wrapper's `typeof module === \"object\" && module.exports` guard: both operands are true in every environment this file runs in (node's CommonJS loader and the injected message-display scope), so && and || select the same branch. Not observable."
-        }
-      ]
+     "line": 45,
+     "kind": "or->and",
+     "reason": "PROFILE=$(...) || true -> && true: when the profile finder fails the substitution is the non-final operand of an && list, so bash suppresses set -e exactly as it does for ||; both forms leave PROFILE empty and fall through to the same guard. Not observable."
     }
-  ],
-  "exempt": [
+   ]
+  },
+  {
+   "path": "bin/omarchy-tb-render-css",
+   "lang": "python",
+   "tests": [
+    "python3",
+    "-m",
+    "unittest",
+    "tests.test_unit_render_css"
+   ]
+  },
+  {
+   "path": "bin/omarchy-tb-profile",
+   "lang": "python",
+   "tests": [
+    "python3",
+    "-m",
+    "unittest",
+    "tests.test_unit_profile"
+   ]
+  },
+  {
+   "path": "bin/omarchy-thunderbird-reload",
+   "lang": "shell",
+   "tests": [
+    "bash",
+    "tests/shell/test_reload.sh"
+   ],
+   "equivalent": [
     {
-      "path": "extension/background.js",
-      "reason": "Thunderbird WebExtension glue (browser.* APIs, messageDisplay listener); it cannot run outside a real Thunderbird, so it is pinned by the e2e extension-load test and by manifest/background-order checks in tests/test_unit_extension.py rather than mutated"
-    },
-    {
-      "path": "extension/guard-rules.js",
-      "reason": "pure data (the shortener/TLD/brand lists and thresholds); it has no branching to mutate, and its shape is asserted by the engine tests"
-    },
-    {
-      "path": "extension/guard-banner.js",
-      "reason": "injected into the message display document at runtime (document/browser globals only); it cannot be executed outside a real Thunderbird, so its wording logic is factored into guard-banner-model.js (a mutation target) and the DOM wiring is pinned by static checks in tests/test_unit_extension.py"
-    },
-    {
-      "path": "tools/mutator.py",
-      "reason": "vendored byte-identical engine tooling, not plugin source; mutating it makes its own self-tests non-terminating (the and->or operator on code_mask's comment guard loops forever), and its shipped self-test only covers ~half its mutants"
-    },
-    {
-      "path": "tools/policy_check.py",
-      "reason": "vendored byte-identical engine tooling, not plugin source; it is exercised end-to-end by 'policy as code' on every run and its unit tests live in the shared tooling repo, so mutating this copy would test a file this repository does not own"
+     "line": 17,
+     "kind": "or->and",
+     "reason": "PROFILE=$(...) || true -> && true: the failing substitution is the non-final operand of an && list, so set -e is suppressed exactly as for ||; both forms continue with an empty PROFILE and hit the same guard, and the diagnostic is printed in both."
     }
-  ]
+   ]
+  },
+  {
+   "path": "bin/omarchy-thunderbird-unread",
+   "lang": "python",
+   "tests": [
+    "python3",
+    "-m",
+    "unittest",
+    "tests.test_unit_unread"
+   ]
+  },
+  {
+   "path": "bin/omarchy-thunderbird-apply",
+   "lang": "python",
+   "tests": [
+    "python3",
+    "-m",
+    "unittest",
+    "tests.test_unit_apply"
+   ]
+  },
+  {
+   "path": "bin/omarchy-thunderbird-xpi",
+   "lang": "python",
+   "tests": [
+    "python3",
+    "-m",
+    "unittest",
+    "tests.test_unit_extension"
+   ]
+  },
+  {
+   "path": "extension/guard-engine.js",
+   "lang": "javascript",
+   "tests": [
+    "node",
+    "--test",
+    "tests/js/guard-engine.test.js"
+   ],
+   "equivalent": [
+    {
+     "line": 11,
+     "kind": "and->or",
+     "reason": "the UMD wrapper's `typeof module === \"object\" && module.exports` guard: in every environment this file runs in (node's CommonJS loader and the extension's shared background scope) both operands are true, so && and || select the same branch. Not observable."
+    },
+    {
+     "line": 38,
+     "kind": "le->lt",
+     "reason": "`parts.length <= 2` in registrable(): changing <= to < only alters the 2-label case, where both branches (join of two parts vs slice(-2) of two parts) produce the same string. Not observable."
+    },
+    {
+     "line": 124,
+     "kind": "lt->le",
+     "reason": "`href.indexOf(\"@\") < href.indexOf(host)` in the userinfo check: @ can never occur at the host's start index (a hostname contains no @), so < and <= never differ. Not observable."
+    }
+   ]
+  },
+  {
+   "path": "extension/sort-engine.js",
+   "lang": "javascript",
+   "tests": [
+    "node",
+    "--test",
+    "tests/js/sort-engine.test.js"
+   ],
+   "equivalent": [
+    {
+     "line": 11,
+     "kind": "and->or",
+     "reason": "the UMD wrapper's `typeof module === \"object\" && module.exports` guard: both operands are true in every environment this file runs in (node's CommonJS loader and the extension's shared background scope), so && and || select the same branch. Not observable."
+    }
+   ]
+  },
+  {
+   "path": "bin/omarchy-thunderbird-rules",
+   "lang": "python",
+   "tests": [
+    "python3",
+    "-m",
+    "unittest",
+    "tests.test_unit_rules"
+   ]
+  },
+  {
+   "path": "bin/omarchy-thunderbird-calendar",
+   "lang": "python",
+   "tests": [
+    "python3",
+    "-m",
+    "unittest",
+    "tests.test_unit_calendar"
+   ],
+   "equivalent": [
+    {
+     "line": 237,
+     "kind": "gt->ge",
+     "reason": "`ordinal > 0` in _monthly_byday_days selects the positive-ordinal branch; the enclosing `if ordinal == 0` already excludes zero, so > and >= pick the same branch for every reachable value. Not observable."
+    }
+   ]
+  },
+  {
+   "path": "bin/omarchy-thunderbird-chat",
+   "lang": "python",
+   "tests": [
+    "python3",
+    "-m",
+    "unittest",
+    "tests.test_unit_chat"
+   ]
+  },
+  {
+   "path": "bin/omarchy-thunderbird-watch",
+   "lang": "python",
+   "tests": [
+    "python3",
+    "-m",
+    "unittest",
+    "tests.test_unit_watch"
+   ]
+  },
+  {
+   "path": "extension/guard-banner-model.js",
+   "lang": "javascript",
+   "tests": [
+    "node",
+    "--test",
+    "tests/js/guard-banner-model.test.js"
+   ],
+   "equivalent": [
+    {
+     "line": 6,
+     "kind": "and->or",
+     "reason": "the UMD wrapper's `typeof module === \"object\" && module.exports` guard: both operands are true in every environment this file runs in (node's CommonJS loader and the injected message-display scope), so && and || select the same branch. Not observable."
+    }
+   ]
+  },
+  {
+   "path": "tools/merge_policies.py",
+   "lang": "python",
+   "tests": [
+    "python3",
+    "-m",
+    "unittest",
+    "tests.test_unit_merge_policies"
+   ],
+   "equivalent": [
+    {
+     "line": 44,
+     "kind": "or->and",
+     "reason": "`not isinstance(existing, dict) or not isinstance(ours, dict)` guards the top-level call and the recursive ones. The recursion only happens on line 54/71, which require both sides to be dicts, so the branch is reachable only when the shipped `policies` key is not an object \u2014 a shape the repository's own policy check rejects. With `and`, valid input never reaches it either: same result."
+    },
+    {
+     "line": 46,
+     "kind": "ne->eq",
+     "reason": "The body of the unreachable-in-practice branch on line 44 (see above): whether it records a conflict for a malformed input nobody ships is not observable."
+    },
+    {
+     "line": 54,
+     "kind": "and->or",
+     "reason": "Only reachable when exactly one of the two values is an object. With `or` the merge recurses into the scalar, hits the non-dict guard and records the conflict against the parent key instead of the child: the administrator's value is kept either way, and only the path named in the warning loses a level."
+    },
+    {
+     "line": 63,
+     "kind": "or->and",
+     "reason": "The withdrawal's mirror of line 44: only a non-object `policies` value reaches it, and with `and` valid input takes the same path."
+    },
+    {
+     "line": 71,
+     "kind": "and->or",
+     "reason": "Only reachable when one side is an object and the other is not. With `or` it recurses into the scalar, which returns the object unchanged (line 63), so the entry is kept exactly as the unmutated `and` keeps it."
+    }
+   ]
+  }
+ ],
+ "exempt": [
+  {
+   "path": "extension/background.js",
+   "reason": "Thunderbird WebExtension glue (browser.* APIs, messageDisplay listener); it cannot run outside a real Thunderbird, so it is pinned by the e2e extension-load test and by manifest/background-order checks in tests/test_unit_extension.py rather than mutated"
+  },
+  {
+   "path": "extension/guard-rules.js",
+   "reason": "pure data (the shortener/TLD/brand lists and thresholds); it has no branching to mutate, and its shape is asserted by the engine tests"
+  },
+  {
+   "path": "extension/guard-banner.js",
+   "reason": "injected into the message display document at runtime (document/browser globals only); it cannot be executed outside a real Thunderbird, so its wording logic is factored into guard-banner-model.js (a mutation target) and the DOM wiring is pinned by static checks in tests/test_unit_extension.py"
+  },
+  {
+   "path": "tools/mutator.py",
+   "reason": "vendored byte-identical engine tooling, not plugin source; mutating it makes its own self-tests non-terminating (the and->or operator on code_mask's comment guard loops forever), and its shipped self-test only covers ~half its mutants"
+  },
+  {
+   "path": "tools/policy_check.py",
+   "reason": "vendored byte-identical engine tooling, not plugin source; it is exercised end-to-end by 'policy as code' on every run and its unit tests live in the shared tooling repo, so mutating this copy would test a file this repository does not own"
+  }
+ ]
 }
