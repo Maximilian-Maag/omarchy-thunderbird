@@ -81,6 +81,17 @@ as_root() {  # run a command that writes a root-owned location
 # would leave a root-owned directory in the home directory, which the user then cannot tidy.
 in_user_path() { case $1 in "$HOME"/*) return 0 ;; *) return 1 ;; esac; }
 
+# Is this link one of ours? A link into the checkout, under the current id or under the one
+# this plugin shipped with before the marketplace required lowercase ids — both are commands a
+# system-wide directory should not be carrying.
+link_points_into_checkout() {  # link_points_into_checkout <link>
+  local target current old
+  target=$(readlink -f "$1") || return 1
+  current=$(readlink -f "$PLUGIN_DIR")/bin/
+  old="$CONFIG_HOME/omarchy/plugins/$OLD_PLUGIN_ID/bin/"
+  [[ $target == "$current"* || $target == "$old"* ]]
+}
+
 put_link() {  # put_link <target> <link>
   local target=$1 link=$2 dir
   dir=$(dirname "$link")
@@ -337,7 +348,11 @@ uninstall() {
   for backend in "${BACKENDS[@]}"; do
     unlink_ours "$TB_BIN_DIR/$backend" "$PLUGIN_DIR/bin/$backend"
     if [[ $LEGACY_TB_BIN_DIR != "$TB_BIN_DIR" ]]; then
-      unlink_ours "$LEGACY_TB_BIN_DIR/$backend" "$PLUGIN_DIR/bin/$backend"
+      LEGACY_LINK="$LEGACY_TB_BIN_DIR/$backend"
+      if [[ -L $LEGACY_LINK ]] && link_points_into_checkout "$LEGACY_LINK"; then
+        as_root rm -f "$LEGACY_LINK"
+        say "removed $LEGACY_LINK"
+      fi
     fi
   done
 
@@ -517,7 +532,7 @@ for backend in "${BACKENDS[@]}"; do
   # checkout: anything else in that directory belongs to the administrator.
   LEGACY_LINK="$LEGACY_TB_BIN_DIR/$backend"
   if [[ $LEGACY_TB_BIN_DIR != "$TB_BIN_DIR" && -L $LEGACY_LINK ]] &&
-    [[ "$(readlink -f "$LEGACY_LINK")" == "$(readlink -f "$BIN_SRC")" ]]; then
+    link_points_into_checkout "$LEGACY_LINK"; then
     as_root rm -f "$LEGACY_LINK" && echo "  Removed the system-wide link for $backend."
   fi
   if [[ -L "$BIN_DEST" ]] && [[ "$(readlink -f "$BIN_DEST")" == "$(readlink -f "$BIN_SRC")" ]]; then
