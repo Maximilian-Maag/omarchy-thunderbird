@@ -14,6 +14,11 @@ All notable changes to omarchy-thunderbird are documented here.
 - `preview.png`, the card image the marketplace requires for a new submission.
 
 ### Security
+- **An existing `policies.json` that cannot be read stops the install.** The merge used to read
+  the file only when it was readable and otherwise start from an empty document — then write the
+  result with elevated privileges, replacing a policy it had never seen. Absent is ours to
+  create; unreadable is somebody else's, and the install now says which user could not read it
+  and stops with the file intact, no record and no backup written.
 - **The withdrawal removes only entries this installer inserted.** Matching a value is not
   proof of ownership: an administrator may have set `DisableTelemetry: true` before the plugin
   was ever installed, and the withdrawal would have deleted their entry. The merge now reports
