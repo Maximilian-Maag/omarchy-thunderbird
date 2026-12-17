@@ -167,6 +167,12 @@ sys.exit(0 if same else 1)' "$1"
 install_policies() {
   local current="" payload merged added owned="" marker recorded=""
   marker="$POLICIES_FILE$POLICIES_OWNED_SUFFIX"
+  # An absent file is ours to create. An existing one we cannot read is not: merging would start
+  # from an empty document and write over a policy we never saw, so stop while it is intact.
+  if [[ -e $POLICIES_FILE && ! -r $POLICIES_FILE ]]; then
+    say "cannot read $POLICIES_FILE as $(id -un) — left alone so its policy is not lost."
+    return 1
+  fi
   [[ -r $POLICIES_FILE ]] && current=$(cat "$POLICIES_FILE")
   if ! payload=$(printf '%s' "$current" | policies_render --json); then
     warn "$POLICIES_FILE is not readable as JSON — left alone."

@@ -267,6 +267,21 @@ check 'the withdrawal puts the administrator'"'"'s file back' "$ADMIN_BEFORE" "$
 check 'and our merged keys are gone from it' '0' \
   "$(grep -c 'disable_remote_image' "$POLICIES_FILE")"
 
+# ── a policies.json we cannot read is not overwritten ────────────────────────
+# Absent is ours to create; unreadable is an administrator's, and merging would write over a
+# policy we never saw.
+rm -f "$POLICIES_FILE" "${POLICIES_FILE}.pre-omarchy-thunderbird" "${POLICIES_FILE}.omarchy-thunderbird"
+printf '{"policies":{"DisableTelemetry":true,"SomeAdminOnlyKey":"keep"}}' > "$POLICIES_FILE"
+chmod 000 "$POLICIES_FILE"
+out="$(run 2>&1)"
+chmod 644 "$POLICIES_FILE" 2>/dev/null || true
+check 'an unreadable policies.json stops the install' '1' "$(printf '%s\n' "$out" | grep -c 'cannot read .*left alone')"
+check 'and the file is left exactly as it was' \
+  '{"policies":{"DisableTelemetry":true,"SomeAdminOnlyKey":"keep"}}' "$(cat "$POLICIES_FILE")"
+check 'with no record written beside it' 'no' "$([[ -e ${POLICIES_FILE}.omarchy-thunderbird ]] && echo yes || echo no)"
+check 'and no backup taken' 'no' "$([[ -e ${POLICIES_FILE}.pre-omarchy-thunderbird ]] && echo yes || echo no)"
+rm -f "$POLICIES_FILE"
+
 # ── an entry the administrator already had is not ours to remove ─────────────
 # The same key with the same value as ours: only the record of what the install actually
 # inserted tells the two apart, and only that record may drive the withdrawal.
